@@ -1,4 +1,4 @@
-unit DelphiAST;
+﻿unit DelphiAST;
 
 {$IFDEF FPC}{$MODE DELPHI}{$ENDIF}
 
@@ -294,6 +294,7 @@ type
     constructor Create; override;
     destructor Destroy; override;
     function Run(SourceStream: TStream): TSyntaxNode; reintroduce; overload; virtual;
+    function Run(SourceStream: TStream; const SourceFileName: string): TSyntaxNode; reintroduce; overload;
     class function Run(const FileName: string; InterfaceOnly: Boolean = False;
       IncludeHandler: IIncludeHandler = nil;
       OnHandleString: TStringEvent = nil): TSyntaxNode; reintroduce; overload; static;
@@ -2697,7 +2698,7 @@ begin
     try
       Builder.InitDefinesDefinedByCompiler;
       Builder.IncludeHandler := IncludeHandler;
-      Result := Builder.Run(Stream);
+      Result := Builder.Run(Stream, FileName);
     finally
       Builder.Free;
     end;
@@ -2708,6 +2709,11 @@ end;
 
 function TPasSyntaxTreeBuilder.Run(SourceStream: TStream): TSyntaxNode;
 begin
+  Result := Run(SourceStream, '');
+end;
+
+function TPasSyntaxTreeBuilder.Run(SourceStream: TStream; const SourceFileName: string): TSyntaxNode;
+begin
   FClassPrefix := False;
   Result := TSyntaxNode.Create(ntUnknown);
   try
@@ -2715,7 +2721,7 @@ begin
     FStack.Push(Result);
     try
       self.OnMessage := ParserMessage;
-      inherited Run('', SourceStream);
+      inherited Run(SourceFileName, SourceStream);
       if Result.Typ = ntUnknown then
         raise ESyntaxTreeException.Create(1, 1, Lexer.FileName,
           'Expected unit, program, library or package declaration', nil);

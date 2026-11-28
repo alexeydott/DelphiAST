@@ -1,4 +1,4 @@
-{-----------------------------------------------------------------------------
+﻿{-----------------------------------------------------------------------------
 The contents of this file are subject to the Mozilla Public License Version
 1.1 (the "License"); you may not use this file except in compliance with the
 License. You may obtain a copy of the License at
@@ -311,6 +311,7 @@ type
     procedure SetSharedBuffer(SharedBuffer: PBufferRec);
     procedure DisposeBuffer(Buf: PBufferRec);
     function GetFileName: string;
+    procedure SetFileName(const Value: string);
     procedure UpdateScopedEnums;
     function GetIsJunkAssembly: Boolean;
     procedure DoOnComment(const CommentText: string);
@@ -382,7 +383,7 @@ type
     property UseDefines: Boolean read FUseDefines write FUseDefines;
     property ScopedEnums: Boolean read FScopedEnums;
     property IncludeHandler: IIncludeHandler read FIncludeHandler write FIncludeHandler;
-    property FileName: string read GetFileName;
+    property FileName: string read GetFileName write SetFileName;
   end;
 
   TmwPasLex = class(TmwBasePasLex)
@@ -2920,6 +2921,11 @@ begin
   ParamLen := EndPos - TempRun;
   SetString(Result, (FBuffer.Buf + TempRun), ParamLen);
   Result := UpperCase(Result);
+end;
+
+procedure TmwBasePasLex.SetFileName(const Value: string);
+begin
+  FBuffer.FileName := Value;
 end;
 
 function TmwBasePasLex.GetFileName: string;

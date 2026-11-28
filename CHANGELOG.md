@@ -4,6 +4,9 @@
 
 ### Added
 
+- Immutable per-job parser contexts with compiler/RTL values, defines and
+  include/search paths. Project indexing applies one context to every unit and
+  include lookup while workers retain separate builder instances.
 - Explicit target compiler/RTL values for conditional expressions, independent
   of the compiler used to build the parser. `InitDefinesForCompilerVersion` and a
   version-aware file `Run` overload select version-derived symbols without

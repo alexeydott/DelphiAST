@@ -54,6 +54,7 @@ behavior.
 | Wosi: [virtual AST access](https://github.com/Wosi/DelphiAST/commit/e73e3fe8b47eeed96d380c0852ea90de02dd3d68) | Child-array access and the single-kind `FindNode` overload can be specialized. Default node storage and ownership remain unchanged. |
 | De-Novo-Research: [tooling cache exclusion](https://github.com/De-Novo-Research/DelphiAST/commit/957b52ba5ec8d91a9710b2ec50e2adf5724cf329) | `.vsdcache` directories are excluded from source control. |
 | Rtrevisan20: [FPC project-indexer compatibility](https://github.com/Rtrevisan20/DelphiAST/commit/28d4ddeedcffaeeefba7b268fd2fc461ac994d63) | Removed anonymous-comparer and weak-attribute dependencies from the FPC path using named portable comparers, while retaining Delphi comparison behavior and the existing pinned dependencies. Project parsing also retains its source filename. |
+| grahamegrieve: [target configuration concept](https://github.com/grahamegrieve/DelphiAST/commit/f60e03c6be59595050906f44a1f2d266277e7d68) | Adapted as an immutable `TPasParserContext` owned by the caller and shared read-only within one indexing job. It supplies explicit compiler/RTL values, conditional symbols and include/search paths without global mutable target state. |
 
 Additional project-indexer repairs provide FPC path classification and
 case-insensitive hashing without relying on its ordinal comparer's uninitialized
@@ -97,6 +98,19 @@ implementation declarations or bodies. The result is intentionally partial.
 `pmFull` is the default, and `pmInterfaceOnly` matches the existing
 `InterfaceOnly := True` behavior. Assigning `InterfaceOnly := False` selects
 `pmFull`. Programs, libraries and packages retain their existing parsing behavior.
+
+### Per-job parser context
+
+`DelphiAST.Context.TPasParserContext` copies its input arrays and returns copies
+from its `Defines`, `IncludePaths` and `SearchPaths` properties. `ApplyTo(Builder)`
+replaces the builder's previous conditional context with the selected compiler,
+RTL and symbols. The caller owns the context and keeps it alive while workers
+use it; each worker still owns a separate builder.
+
+`TProjectIndexer.Context` applies the same context to every parsed project unit
+and include lookup. With a context selected, its paths and symbols take
+precedence over legacy `SearchPath`, `Defines` and host-compiler initialization.
+Without a context, existing entry points retain their previous behavior.
 
 The lexer factory and conditional evaluator hooks permit specialized lexers
 without replacing parser source. Custom lookahead behavior remains the

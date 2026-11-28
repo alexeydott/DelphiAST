@@ -11,7 +11,7 @@ implementation
 uses
   Classes, SysUtils, Math, DelphiAST, DelphiAST.Classes, DelphiAST.Consts,
   DelphiAST.TestSupport, DelphiAST.TestFramework, SimpleParser.Lexer,
-  SimpleParser.Lexer.Types, SimpleParser, DelphiAST.ProjectIndexer;
+  SimpleParser.Lexer.Types, SimpleParser, DelphiAST.ProjectIndexer, DelphiAST.Context;
 
 type
   TOptionLexer = class(TmwPasLex)
@@ -275,8 +275,57 @@ begin
   finally Indexer.Free;end;
 end;
 
+procedure TestProjectIndexerContext;
+var Context: TPasParserContext; Indexer: TProjectIndexer; Base: string;
+  Defines, Includes, Search: TArray<string>;
+begin
+  Base:=ExpandFileName(IncludeTrailingPathDelimiter(ResolveSnippetPath)+'..'+PathDelim+'Projects'+PathDelim+'ForkIndex'+PathDelim);
+  SetLength(Defines,1); Defines[0]:='PROJECT_CONTEXT';
+  SetLength(Includes,1); Includes[0]:=Base+'ContextIncludes';
+  SetLength(Search,1); Search[0]:=Base+'ContextSources';
+  Context:=TPasParserContext.Create(37,36,Defines,Includes,Search);
+  Indexer:=TProjectIndexer.Create;
+  try
+    Indexer.Context:=Context;
+    Indexer.Defines:='WRONG_LEGACY_DEFINE'; Indexer.SearchPath:='nonexistent';
+    Indexer.Index(Base+'ContextMain.dpr');
+    AssertEquals(0,Indexer.Problems.Count);
+    AssertEquals(2,Indexer.ParsedUnits.Count);
+    AssertNotNil(FindNamed(Indexer.ParsedUnits[1].SyntaxTree,ntTypeDecl,'TContextSelected'));
+  finally Indexer.Free; Context.Free; end;
+end;
+
+procedure TestImmutableJobContext;
+var Context, Other: TPasParserContext; Names, Paths, Values: TArray<string>;
+  Builder: TPasSyntaxTreeBuilder; Root: TSyntaxNode;
+begin
+  SetLength(Names,1); Names[0]:='SELECTED_JOB';
+  SetLength(Paths,1); Paths[0]:='selected-includes';
+  Context:=TPasParserContext.Create(37,36,Names,Paths,Paths);
+  Other:=TPasParserContext.Create(36,36,nil,nil,nil);
+  Builder:=TPasSyntaxTreeBuilder.Create;
+  try
+    Names[0]:='MUTATED'; Paths[0]:='wrong-includes';
+    Values:=Context.Defines; Values[0]:='OTHER_MUTATION';
+    AssertEquals('SELECTED_JOB',Context.Defines[0]);
+    AssertEquals('selected-includes',Context.IncludePaths[0]);
+    AssertEquals('selected-includes',Context.SearchPaths[0]);
+    Context.ApplyTo(Builder);
+    Root:=ParseTarget(Builder,'unit Selected; interface '+
+      '{$IF CompilerVersion = 37}{$IF RTLVersion = 36}{$IFDEF SELECTED_JOB}'+
+      'type TSelected=class end;{$ENDIF}{$IFEND}{$IFEND} implementation end.');
+    try AssertNotNil(FindNamed(Root,ntTypeDecl,'TSelected')); finally Root.Free; end;
+    Other.ApplyTo(Builder);
+    AssertTrue(not Builder.Lexer.Lexer.IsDefined('SELECTED_JOB'));
+    AssertTrue(Builder.Lexer.Lexer.IsDefined('VER360'));
+    AssertTrue(not Builder.Lexer.Lexer.IsDefined('VER370'));
+  finally Builder.Free; Other.Free; Context.Free; end;
+end;
+
 procedure RunForkIntegrationTests;
 begin
+  RunTest('ForkIntegration.Context.ImmutableJob',TestImmutableJobContext);
+  RunTest('ForkIntegration.Context.ProjectIndexer',TestProjectIndexerContext);
   RunTest('ForkIntegration.Types.StrongAlias',TestStrongAlias);
   RunTest('ForkIntegration.Extension.LexerFactory',TestCustomLexerFactory);
   RunTest('ForkIntegration.Target.ExclusiveDefines',TestExclusiveVersionDefines);

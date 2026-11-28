@@ -7,7 +7,7 @@ interface
 uses
   Classes, Generics.Defaults, Generics.Collections,
   SimpleParser.Lexer.Types,
-  DelphiAST, DelphiAST.Classes, DelphiAST.Consts;
+  DelphiAST, DelphiAST.Classes, DelphiAST.Consts, DelphiAST.Context;
 
 type
   TProjectIndexer = class
@@ -86,6 +86,7 @@ type
 
   var
     FAborting       : boolean;
+    FContext        : TPasParserContext;
     FDefines        : string;
     FDefinesList    : TStringList;
     FIncludeCache   : TIncludeCache;
@@ -125,6 +126,7 @@ type
     destructor  Destroy; override;
     procedure Index(const fileName: string);
     property Defines: string read FDefines write FDefines;
+    property Context: TPasParserContext read FContext write FContext;
     property Options: TOptions read FOptions write FOptions default [piUseDefinesDefinedByCompiler];
     property ParsedUnits: TParsedUnits read FParsedUnitsInfo;
     property IncludeFiles: TIncludeFiles read FIncludeFiles;
@@ -391,6 +393,10 @@ begin
     if FilePresent(relativeToFolder + fName) then
       Exit;
 
+  if Assigned(FContext) and (relativeToFolder <> '') then
+    for searchPath in FContext.IncludePaths do
+      if FilePresent(IncludeTrailingPathDelimiter(searchPath) + fName) then Exit;
+
   if FilePresent(FProjectFolder + fName) then
     Exit;
 
@@ -497,6 +503,13 @@ var
   iPath: integer;
   sPath: string;
 begin
+  if Assigned(FContext) then
+  begin
+    FSearchPaths.Clear;
+    for sPath in FContext.SearchPaths do
+      FSearchPaths.Add(IncludeTrailingPathDelimiter(sPath));
+    Exit;
+  end;
   FSearchPaths.DelimitedText := SearchPath;
   for iPath := 0 to FSearchPaths.Count - 1 do begin
     sPath := FSearchPaths[iPath];
@@ -556,10 +569,14 @@ begin
     builder := TPasSyntaxTreeBuilder.Create;
     try
       builder.IncludeHandler := TIncludeHandler.Create(Self, FIncludeCache, FProblems, fileName);
-      if piUseDefinesDefinedByCompiler in Options then
-        builder.InitDefinesDefinedByCompiler;
-      for define in FDefinesList do
-        TmwSimplePasPar(builder).Lexer.AddDefine(define);
+      if Assigned(FContext) then FContext.ApplyTo(builder)
+      else
+      begin
+        if piUseDefinesDefinedByCompiler in Options then
+          builder.InitDefinesDefinedByCompiler;
+        for define in FDefinesList do
+          TmwSimplePasPar(builder).Lexer.AddDefine(define);
+      end;
       try
         syntaxTree := builder.Run(fileStream, fileName);
       except

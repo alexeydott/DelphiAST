@@ -253,6 +253,7 @@ begin
   Indexer:=TProjectIndexer.Create;
   try
     ProjectPath:=ExpandFileName(IncludeTrailingPathDelimiter(ResolveSnippetPath)+'..'+PathDelim+'Projects'+PathDelim+'ForkIndex'+PathDelim+'Main.dpr');
+    Indexer.SearchPath:=ExtractFilePath(ProjectPath)+';.';
     Indexer.Index(ProjectPath);
     AssertEquals(3,Indexer.ParsedUnits.Count);
     AssertEquals(0,Indexer.Problems.Count);

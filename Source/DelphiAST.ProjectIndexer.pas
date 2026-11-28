@@ -149,6 +149,21 @@ type
     function Compare({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Left, Right: TProjectIndexer.TIncludeFileInfo): Integer; override;
   end;
 
+{$IFDEF FPC}
+function IsRelativePath(const Path: string): Boolean;
+begin
+  Result := True;
+  if Path = '' then
+    Exit;
+  if IsPathDelimiter(Path, 1) then
+    Exit(False);
+  {$IFDEF WINDOWS}
+  if (Length(Path) >= 3) and (Path[2] = ':') and IsPathDelimiter(Path, 3) then
+    Result := False;
+  {$ENDIF}
+end;
+{$ENDIF}
+
 function CompareNames(const Left, Right: string): Integer;
 begin
   {$IFDEF FPC}

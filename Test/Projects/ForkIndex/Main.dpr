@@ -1,6 +1,6 @@
 program IndexerProject;
 
-uses beta, Alpha;
+uses beta in 'beta.pas', Alpha in 'Alpha.pas';
 
 begin
 end.

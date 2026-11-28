@@ -23,7 +23,7 @@ jobs:
       - name: Compile tests
         run: |
           mkdir -p build/fpc-tests/units
-          fpc -B -Mdelphi \
+          fpc -B -gl -Mdelphi \
             -FuSource \
             -FuSource/SimpleParser \
             -FiSource/SimpleParser \

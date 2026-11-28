@@ -48,6 +48,78 @@ Other reviewed fork changes that only merge upstream, alter demos or package
 metadata, or introduce contradictory target-platform/compiler defines are not
 part of this parser integration.
 
+## Additional community integrations
+
+The compatible additions below retain the existing parsing entry points and
+binary AST layout. Source attribution identifies the original contribution;
+adaptations keep the current parser's ownership, diagnostics and cross-compiler
+behavior.
+
+| Source | Integration |
+| --- | --- |
+| Uwe Raabe: [strong type aliases](https://github.com/UweRaabe/DelphiAST/commit/2da2324c14aa01a85436ab351fdd4c908548d2e9) | Strong aliases carry `anType = strong` while retaining the existing `anKind = type`; ordinary aliases are unchanged. |
+| Uwe Raabe: [lexer factory](https://github.com/UweRaabe/DelphiAST/commit/82d8412ee7be18c9a11d2ea85d1ecf441ccfa411) and [conditional evaluator extension](https://github.com/UweRaabe/DelphiAST/commit/727d89303f165bcd1ff7f1e0ef3c918b1bc7c43d) | `CreateLexer` and `EvaluateConditionalExpression` are protected virtual extension points. |
+| Fred Schetterer: [version-aware parsing](https://github.com/fschetterer/DelphiAST/commit/6d65cd219e729aac2c71fa4af0095ceaa2447033) | Adapted as explicit target compiler/RTL values and version defines, including lookahead snapshots. Unlike the source implementation, older compiler versions and incompatible platform symbols are not enabled together, and numeric version expressions use the selected target. |
+| Wosi: [dependency-only parsing](https://github.com/Wosi/DelphiAST/commit/7d43ff2fd1818a385b2c6034b80efdc9e7d62ea5) | Added `pmStopAfterImplementationUses` without replacing the Boolean `InterfaceOnly` API or the existing file-based `Run` signature. |
+| Wosi: [virtual AST access](https://github.com/Wosi/DelphiAST/commit/e73e3fe8b47eeed96d380c0852ea90de02dd3d68) | Child-array access and the single-kind `FindNode` overload can be specialized. Default node storage and ownership remain unchanged. |
+| De-Novo-Research: [tooling cache exclusion](https://github.com/De-Novo-Research/DelphiAST/commit/957b52ba5ec8d91a9710b2ec50e2adf5724cf329) | `.vsdcache` directories are excluded from source control. |
+| Rtrevisan20: [FPC project-indexer compatibility](https://github.com/Rtrevisan20/DelphiAST/commit/28d4ddeedcffaeeefba7b268fd2fc461ac994d63) | Removed anonymous-comparer and weak-attribute dependencies from the FPC path using named portable comparers, while retaining Delphi comparison behavior and the existing pinned dependencies. Project parsing also retains its source filename. |
+
+The [MaxLogic multiline EOF correction](https://github.com/MaxLogic/DelphiAST/commit/d07a36411262e6230516b66178c9474ecfc7a467)
+addresses a boundary already protected by this fork's scanner: a newline or quote
+scan reaching the terminal NUL is not followed by an unconditional increment.
+The Unicode character-helper changes in stephane128 and fschetterer are also
+already represented by the compiler-guarded identifier implementation.
+
+### Explicit target compiler version
+
+`Builder.InitDefinesForCompilerVersion(37.0)` clears existing conditional symbols
+and selects that Delphi compiler version. It seeds the corresponding `VERxxx`
+and version-derived language flags (`CONDITIONALEXPRESSIONS`, `UNICODE` and
+`MANAGED_RECORD` where applicable). Delphi 2007 is the documented exception that
+defines both `VER180` and `VER185`; other older `VERxxx` symbols are not enabled.
+
+This API deliberately does not guess platform, CPU, application type or project
+symbols. Add the required symbols from the actual target configuration after
+initialization, for example:
+
+```pascal
+Builder.InitDefinesForCompilerVersion(37.0);
+Builder.AddDefine('MSWINDOWS');
+Builder.AddDefine('WIN64');
+Builder.AddDefine('CPUX64');
+```
+
+`CompilerVersion` and `RTLVersion` expressions use the selected values, including
+in lookahead. `Builder.Lexer.Lexer.TargetRTLVersion` can be set separately when
+the target RTL differs. The version-aware file overload is
+`Run(FileName, InterfaceOnly, IncludeHandler, ACompilerVersion, OnHandleString)`;
+the callback remains optional, and a zero version keeps host-compiler behavior.
+The instance initializer requires a positive finite version with at most one
+decimal place. Existing `Run` overloads and `InitDefinesDefinedByCompiler` retain
+their host-compiler behavior.
+
+### Dependency parsing and extension APIs
+
+For unit dependency discovery, set
+`Builder.ParseMode := pmStopAfterImplementationUses` before running the builder.
+This returns interface declarations and both uses clauses without parsing
+implementation declarations or bodies. The result is intentionally partial.
+`pmFull` is the default, and `pmInterfaceOnly` matches the existing
+`InterfaceOnly := True` behavior. Assigning `InterfaceOnly := False` selects
+`pmFull`. Programs, libraries and packages retain their existing parsing behavior.
+
+The lexer factory and conditional evaluator hooks permit specialized lexers
+without replacing parser source. Custom lookahead behavior remains the
+specialized parser/lexer's responsibility. AST access overrides must preserve
+the default child ownership contract; they do not introduce shared ownership.
+
+Alternative global string-interning implementations are not mixed with the
+current owned-string AST. Proposed end coordinates on every leaf would require
+reconciling their source-boundary and serialization semantics; compound-node
+ranges remain the supported API. The MSXML-backed symbol-table prototype is not
+introduced as a core dependency or represented as a compiler-level resolver.
+
 ## Validation and API notes
 
 Run `Test/Run-Tests.ps1` for native RAD Studio 12/13 Win32/Win64 tests and

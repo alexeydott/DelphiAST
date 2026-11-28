@@ -5,6 +5,12 @@ This maintained fork integrates current upstream syntax fixes and selected
 community contributions. See [upstream compatibility and attribution](UPSTREAM.md)
 for supported changes and API notes.
 
+The parser can select a target Delphi compiler version independently of its host
+compiler, retain strong-type alias metadata, and stop after a unit's implementation
+uses clause for dependency discovery. Lexer creation, conditional evaluation and
+AST child access provide extension points for specialized consumers. Existing
+Boolean `InterfaceOnly` calls and the default full-parser behavior are preserved.
+
 Clone with `git clone --recurse-submodules https://github.com/alexeydott/DelphiAST.git`.
 On Windows, run `Test/Run-Tests.ps1` to build and test with RAD Studio 12 and 13
 on Win32 and Win64, including deterministic grammar and mutation fuzzing.

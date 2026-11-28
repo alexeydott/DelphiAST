@@ -72,9 +72,9 @@ type
   strict private type
     TIncludeHandler = class(TInterfacedObject, IIncludeHandler)
     strict private
-      [weak] FIncludeCache: TIncludeCache;
-      [weak] FIndexer     : TProjectIndexer;
-      [weak] FProblems    : TProblems;
+      {$IFNDEF FPC}[weak]{$ENDIF} FIncludeCache: TIncludeCache;
+      {$IFNDEF FPC}[weak]{$ENDIF} FIndexer     : TProjectIndexer;
+      {$IFNDEF FPC}[weak]{$ENDIF} FProblems    : TProblems;
       FUnitFile           : string;
       FUnitFileFolder     : string;
     public
@@ -141,6 +141,33 @@ uses
   SysUtils,
   SimpleParser;
 
+type
+  TUnitInfoComparer = class(TComparer<TProjectIndexer.TUnitInfo>)
+    function Compare({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Left, Right: TProjectIndexer.TUnitInfo): Integer; override;
+  end;
+  TIncludeInfoComparer = class(TComparer<TProjectIndexer.TIncludeFileInfo>)
+    function Compare({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Left, Right: TProjectIndexer.TIncludeFileInfo): Integer; override;
+  end;
+
+function CompareNames(const Left, Right: string): Integer;
+begin
+  {$IFDEF FPC}
+  Result := CompareText(Left, Right);
+  {$ELSE}
+  Result := TOrdinalIStringComparer(TIStringComparer.Ordinal).Compare(Left, Right);
+  {$ENDIF}
+end;
+
+function TUnitInfoComparer.Compare({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Left, Right: TProjectIndexer.TUnitInfo): Integer;
+begin
+  Result := CompareNames(Left.Name, Right.Name);
+end;
+
+function TIncludeInfoComparer.Compare({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Left, Right: TProjectIndexer.TIncludeFileInfo): Integer;
+begin
+  Result := CompareNames(Left.Name, Right.Name);
+end;
+
 { TProjectIndexer.TParsedUnits }
 
 procedure TProjectIndexer.TParsedUnits.Initialize(parsedUnits: TParsedUnitsCache;
@@ -168,12 +195,7 @@ begin
   end;
 
   TrimExcess;
-  Sort(
-    TComparer<TUnitInfo>.Construct(
-      function(const Left, Right: TUnitInfo): integer
-      begin
-        Result := TOrdinalIStringComparer(TIStringComparer.Ordinal).Compare(Left.Name, Right.Name);
-      end));
+  Sort(TUnitInfoComparer.Create);
 end;
 
 { TProjectIndexer.TIncludeFiles }
@@ -198,12 +220,7 @@ begin
   end;
 
   TrimExcess;
-  Sort(
-    TComparer<TIncludeFileInfo>.Construct(
-      function(const Left, Right: TIncludeFileInfo): integer
-      begin
-        Result := TOrdinalIStringComparer(TIStringComparer.Ordinal).Compare(Left.Name, Right.Name);
-      end));
+  Sort(TIncludeInfoComparer.Create);
 end;
 
 { TProjectIndexer.TProblems }
@@ -503,7 +520,7 @@ begin
       for define in FDefinesList do
         TmwSimplePasPar(builder).Lexer.AddDefine(define);
       try
-        syntaxTree := builder.Run(fileStream);
+        syntaxTree := builder.Run(fileStream, fileName);
       except
         on E: ESyntaxTreeException do begin
           FProblems.LogProblem(ptCantParseFile, fileName,
@@ -525,7 +542,10 @@ var
   usesName: string;
   usesPath: string;
 begin
-  unitNode := FindType(syntaxTree, ntUnit);
+  if syntaxTree.Typ in [ntUnit, ntProgram, ntLibrary, ntPackage] then
+    unitNode := syntaxTree
+  else
+    unitNode := FindType(syntaxTree, ntUnit);
   if not assigned(unitNode) then
     Exit;
 

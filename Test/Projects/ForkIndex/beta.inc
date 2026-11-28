@@ -1,0 +1,1 @@
+const BetaValue = 2;

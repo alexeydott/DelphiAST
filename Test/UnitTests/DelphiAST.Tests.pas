@@ -13,7 +13,7 @@ uses
   DelphiAST.Writer, DelphiAST.TestFramework, DelphiAST.TestSupport,
   DelphiAST.Actualization.Tests, DelphiAST.AST.Review.Tests,
   DelphiAST.Binary.Review.Tests, DelphiAST.Conditional.Review.Tests,
-  DelphiAST.Grammar.Review.Tests, DelphiAST.Serialize.Binary;
+  DelphiAST.Grammar.Review.Tests, DelphiAST.ForkIntegration.Tests, DelphiAST.Serialize.Binary;
 
 var
   SnippetPath: string;
@@ -249,6 +249,7 @@ end;
 
 procedure RunAllTests;
 begin
+  RunForkIntegrationTests;
   RunActualizationTests;
   RunASTReviewTests;
   RunBinaryReviewTests;

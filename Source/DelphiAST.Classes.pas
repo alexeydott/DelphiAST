@@ -44,6 +44,7 @@ type
     FTyp: TSyntaxNodeType;
     FParentNode: TSyntaxNode;
     FAttributesInUse: TAttributeNames;
+    function GetChildNodes: TArray<TSyntaxNode>; virtual;
   public
     constructor Create(Typ: TSyntaxNodeType);
     destructor Destroy; override;
@@ -62,7 +63,7 @@ type
     function ExtractChild(Node: TSyntaxNode): TSyntaxNode; overload;
     function ExtractChild(Typ: TSyntaxNodeType): TSyntaxNode; overload;
 
-    function FindNode(Typ: TSyntaxNodeType): TSyntaxNode; overload;
+    function FindNode(Typ: TSyntaxNodeType): TSyntaxNode; overload; virtual;
     function FindNodeOfTypes(const Types: TSyntaxNodeTypes): TSyntaxNode;
     // Searches for a node located along the path from the type of nodes
     // specified in the TypesPath parameter.
@@ -85,7 +86,7 @@ type
     // </VARIABLE>.
     function FindNode(const TypesPath: array of TSyntaxNodeType): TSyntaxNode; overload;
     property Attributes: TArray<TAttributeEntry> read FAttributes;
-    property ChildNodes: TArray<TSyntaxNode> read FChildNodes;
+    property ChildNodes: TArray<TSyntaxNode> read GetChildNodes;
     property HasAttributes: Boolean read GetHasAttributes;
     property HasChildren: Boolean read GetHasChildren;
     property Typ: TSyntaxNodeType read FTyp write FTyp;
@@ -572,6 +573,11 @@ begin
     end;
   end;
   Result:= nil;
+end;
+
+function TSyntaxNode.GetChildNodes: TArray<TSyntaxNode>;
+begin
+  Result := FChildNodes;
 end;
 
 function TSyntaxNode.FindNode(Typ: TSyntaxNodeType): TSyntaxNode;

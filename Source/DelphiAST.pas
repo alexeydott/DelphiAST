@@ -298,6 +298,10 @@ type
     class function Run(const FileName: string; InterfaceOnly: Boolean = False;
       IncludeHandler: IIncludeHandler = nil;
       OnHandleString: TStringEvent = nil): TSyntaxNode; reintroduce; overload; static;
+    class function Run(const FileName: string; InterfaceOnly: Boolean;
+      IncludeHandler: IIncludeHandler; ACompilerVersion: Double;
+      OnHandleString: TStringEvent = nil): TSyntaxNode; reintroduce; overload; static;
+    procedure InitDefinesForCompilerVersion(AVersion: Double);
     property Comments: TObjectList<TCommentNode> read FComments;
   end;
 
@@ -1668,6 +1672,7 @@ end;
 procedure TPasSyntaxTreeBuilder.ExplicitType;  //#220+#181
 begin
   FStack.Peek.Attribute[anKind]:= AttributeValues[atType];
+  FStack.Peek.SetAttribute(anType, 'strong');
   inherited;
 end;
 
@@ -2685,6 +2690,13 @@ end;
 class function TPasSyntaxTreeBuilder.Run(const FileName: string;
   InterfaceOnly: Boolean; IncludeHandler: IIncludeHandler;
   OnHandleString: TStringEvent): TSyntaxNode;
+begin
+  Result := Run(FileName, InterfaceOnly, IncludeHandler, 0, OnHandleString);
+end;
+
+class function TPasSyntaxTreeBuilder.Run(const FileName: string;
+  InterfaceOnly: Boolean; IncludeHandler: IIncludeHandler;
+  ACompilerVersion: Double; OnHandleString: TStringEvent): TSyntaxNode;
 var
   Stream: TStringStream;
   Builder: TPasSyntaxTreeBuilder;
@@ -2696,7 +2708,10 @@ begin
     Builder.InterfaceOnly := InterfaceOnly;
     Builder.OnHandleString := OnHandleString;
     try
-      Builder.InitDefinesDefinedByCompiler;
+      if ACompilerVersion = 0 then
+        Builder.InitDefinesDefinedByCompiler
+      else
+        Builder.InitDefinesForCompilerVersion(ACompilerVersion);
       Builder.IncludeHandler := IncludeHandler;
       Result := Builder.Run(Stream, FileName);
     finally
@@ -2705,6 +2720,11 @@ begin
   finally
     Stream.Free;
   end;
+end;
+
+procedure TPasSyntaxTreeBuilder.InitDefinesForCompilerVersion(AVersion: Double);
+begin
+  Lexer.Lexer.InitDefinesForCompilerVersion(AVersion);
 end;
 
 function TPasSyntaxTreeBuilder.Run(SourceStream: TStream): TSyntaxNode;

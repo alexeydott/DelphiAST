@@ -1,0 +1,1 @@
+const AlphaValue = 1;

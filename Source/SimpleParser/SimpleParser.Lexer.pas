@@ -102,6 +102,8 @@ type
   TmwBasePasLex = class(TObject)
   private
     FCommentState: TCommentState;
+    FTargetCompilerVersion: Double;
+    FTargetRTLVersion: Double;
     FProcTable: array[#0..#127] of procedure of object;
     FBuffer: PBufferRec;
     RunAhead: Integer;
@@ -302,7 +304,8 @@ type
     function IsIdentifiers(AChar: Char): Boolean; inline;
     function HashValue(AChar: Char): Integer; inline;
     function EvaluateComparison(AValue1: Extended; const AOper: String; AValue2: Extended): Boolean;
-    function EvaluateConditionalExpression(const AParams: String): Boolean;
+    procedure SetTargetCompilerVersion(Value: Double);
+    procedure SetTargetRTLVersion(Value: Double);
     procedure IncludeFile;
     function GetIncludeFileNameFromToken(const IncludeToken: string): string;
     function GetOrigin: string;
@@ -316,6 +319,7 @@ type
     function GetIsJunkAssembly: Boolean;
     procedure DoOnComment(const CommentText: string);
   protected
+    function EvaluateConditionalExpression(const AParams: String): Boolean; virtual;
     procedure SetOrigin(const NewValue: string); virtual;
   public
     constructor Create;
@@ -335,8 +339,11 @@ type
     function IsDeclared(const ADefine: string): Boolean;
     procedure ClearDefines;
     procedure InitDefinesDefinedByCompiler;
+    procedure InitDefinesForCompilerVersion(AVersion: Double);
 
     property Buffer: PBufferRec read FBuffer;
+    property TargetCompilerVersion: Double read FTargetCompilerVersion write SetTargetCompilerVersion;
+    property TargetRTLVersion: Double read FTargetRTLVersion write SetTargetRTLVersion;
     property CompilerDirective: string read GetCompilerDirective;
     property DirectiveParam: string read GetDirectiveParam;
     property IsJunk: Boolean read GetIsJunk;
@@ -461,6 +468,8 @@ var
 begin
   ClearDefines;
   FDefines := Copy(ALexer.FDefines);
+  FTargetCompilerVersion := ALexer.FTargetCompilerVersion;
+  FTargetRTLVersion := ALexer.FTargetRTLVersion;
   FUseDefines := ALexer.FUseDefines;
   FOnResolveDeclaration := ALexer.FOnResolveDeclaration;
   FIncludeHandler := ALexer.FIncludeHandler;
@@ -1343,6 +1352,8 @@ end;
 constructor TmwBasePasLex.Create;
 begin
   inherited Create;
+  FTargetCompilerVersion := CompilerVersion;
+  FTargetRTLVersion := RTLVersion;
   InitIdent;
   MakeMethodTables;
   FExID := ptUnKnown;
@@ -1966,9 +1977,9 @@ var
             begin
               Result.Kind := vkReal;
               if Name = 'COMPILERVERSION' then
-                Result.RealValue := CompilerVersion
+                Result.RealValue := FTargetCompilerVersion
               else
-                Result.RealValue := RTLVersion;
+                Result.RealValue := FTargetRTLVersion;
             end
             else
               Fail('Unsupported constant or function "' + Name + '"');
@@ -3015,8 +3026,54 @@ begin
   CloneDefinesFrom(ALexer);
 end;
 
+procedure ValidateTargetVersion(Value: Double);
+begin
+  if IsNan(Value) or IsInfinite(Value) or (Value < 0) or (Value > 999.9) then
+    raise EArgumentException.Create('Target version must be finite and between 0 and 999.9');
+end;
+
+procedure TmwBasePasLex.SetTargetCompilerVersion(Value: Double);
+begin
+  ValidateTargetVersion(Value);
+  FTargetCompilerVersion := Value;
+end;
+
+procedure TmwBasePasLex.SetTargetRTLVersion(Value: Double);
+begin
+  ValidateTargetVersion(Value);
+  FTargetRTLVersion := Value;
+end;
+
+procedure TmwBasePasLex.InitDefinesForCompilerVersion(AVersion: Double);
+var
+  VersionNumber: Integer;
+begin
+  ValidateTargetVersion(AVersion);
+  if AVersion = 0 then
+    raise EArgumentException.Create('A positive Delphi compiler version is required');
+  VersionNumber := Round(AVersion * 10);
+  if Abs(AVersion * 10 - VersionNumber) > 0.000001 then
+    raise EArgumentException.Create('Compiler versions must use at most one decimal place');
+  ClearDefines;
+  FTargetCompilerVersion := AVersion;
+  FTargetRTLVersion := AVersion;
+  // Versions are alternatives, not a cumulative set of all older compilers.
+  AddDefine('VER' + IntToStr(VersionNumber));
+  if VersionNumber = 185 then
+    AddDefine('VER180'); // Delphi 2007 also defines its binary-compatible predecessor.
+  if AVersion >= 14 then
+    AddDefine('CONDITIONALEXPRESSIONS');
+  if AVersion >= 20 then
+    AddDefine('UNICODE');
+  if AVersion >= 34 then
+    AddDefine('MANAGED_RECORD');
+  // Platform, CPU and build-mode symbols are supplied explicitly by the caller.
+end;
+
 procedure TmwBasePasLex.InitDefinesDefinedByCompiler;
 begin
+  FTargetCompilerVersion := CompilerVersion;
+  FTargetRTLVersion := RTLVersion;
   //Set up the defines that are defined by the compiler
   {$IFDEF VER90}
   AddDefine('VER90'); // 2

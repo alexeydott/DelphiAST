@@ -196,11 +196,12 @@ type
   end;
 
   TptTokenKinds = set of TptTokenKind;
+  TParseMode = (pmFull, pmInterfaceOnly, pmStopAfterImplementationUses);
   TmwSimplePasPar = class(TObject)
   private
     FOnMessage: TMessageEvent;
     FLexer: TmwPasLex;
-    FInterfaceOnly: Boolean;
+    FParseMode: TParseMode;
     FLastNoJunkPos: Integer;
     FLastNoJunkLen: Integer;
     AheadParse: TmwSimplePasPar;
@@ -208,6 +209,8 @@ type
     procedure InitAhead;
     procedure VariableTail;
     function GetInRound: Boolean; inline;
+    function GetInterfaceOnly: Boolean; inline;
+    procedure SetInterfaceOnly(const Value: Boolean); inline;
     function GetUseDefines: Boolean; inline;
     function GetScopedEnums: Boolean; inline;
     procedure SetUseDefines(const Value: Boolean); inline;
@@ -215,6 +218,7 @@ type
     function GetOnComment: TCommentEvent; inline;
     procedure SetOnComment(const Value: TCommentEvent); inline;
   protected
+    function CreateLexer: TmwPasLex; virtual;
     procedure Expected(Sym: TptTokenKind); virtual;
     procedure ExpectedEx(Sym: TptTokenKind); overload; virtual;
     procedure ExpectedEx(const Syms: TptTokenKinds); overload; virtual;
@@ -609,7 +613,8 @@ type
     procedure RemoveDefine(const ADefine: string); inline;
     function IsDefined(const ADefine: string): Boolean; inline;
 
-    property InterfaceOnly: Boolean read FInterfaceOnly write FInterfaceOnly;
+    property InterfaceOnly: Boolean read GetInterfaceOnly write SetInterfaceOnly;
+    property ParseMode: TParseMode read FParseMode write FParseMode;
     property Lexer: TmwPasLex read FLexer;
     property OnComment: TCommentEvent read GetOnComment write SetOnComment;
     property OnMessage: TMessageEvent read FOnMessage write FOnMessage;
@@ -769,7 +774,7 @@ end;
 constructor TmwSimplePasPar.Create;
 begin
   inherited Create;
-  FLexer := TmwPasLex.Create;
+  FLexer := CreateLexer;
   FLexer.OnCompDirect := HandlePtCompDirect;
   FLexer.OnDefineDirect := HandlePtDefineDirect;
   FLexer.OnElseDirect := HandlePtElseDirect;
@@ -790,6 +795,21 @@ begin
 
   FLexer.Free;
   inherited Destroy;
+end;
+
+function TmwSimplePasPar.CreateLexer: TmwPasLex;
+begin
+  Result := TmwPasLex.Create;
+end;
+
+function TmwSimplePasPar.GetInterfaceOnly: Boolean;
+begin
+  Result := FParseMode = pmInterfaceOnly;
+end;
+
+procedure TmwSimplePasPar.SetInterfaceOnly(const Value: Boolean);
+begin
+  if Value then FParseMode := pmInterfaceOnly else FParseMode := pmFull;
 end;
 
 {next two check for ptNull and ExpectedFatal for an EOF Error}
@@ -1232,6 +1252,8 @@ begin
   if not InterfaceOnly then
   begin
     ImplementationSection;
+    if ParseMode = pmStopAfterImplementationUses then
+      Exit;
     case TokenID of
       ptInitialization:
         begin
@@ -5386,6 +5408,8 @@ begin
   begin
     UsesClause;
   end;
+  if ParseMode = pmStopAfterImplementationUses then
+    Exit;
   while TokenID in [ptClass, ptConst, ptConstructor, ptDestructor, ptFunction,
     ptLabel, ptProcedure, ptResourceString, ptThreadVar, ptType, ptVar,
     ptExports, ptSquareOpen] do

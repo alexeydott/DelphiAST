@@ -98,3 +98,6 @@ $RECYCLE.BIN/
 *.o
 *.compiled
 
+# Delphi language tooling cache
+.vsdcache/
+

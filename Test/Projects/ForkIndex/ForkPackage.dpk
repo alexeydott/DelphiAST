@@ -1,0 +1,5 @@
+package ForkPackage;
+
+contains Alpha, beta;
+
+end.

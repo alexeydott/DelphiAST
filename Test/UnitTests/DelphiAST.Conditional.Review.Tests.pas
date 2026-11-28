@@ -1,4 +1,4 @@
-unit DelphiAST.Conditional.Review.Tests;
+﻿unit DelphiAST.Conditional.Review.Tests;
 
 {$IFDEF FPC}{$MODE DELPHI}{$ENDIF}
 
@@ -26,6 +26,7 @@ type
   TCountingIncludeHandler = class(TInterfacedObject, IIncludeHandler)
   public
     Calls: Integer;
+    ExpectedParent: string;
     function GetIncludeFileContent(const ParentFileName, IncludeName: string;
       out Content, FileName: string): Boolean;
   end;
@@ -50,10 +51,14 @@ function TCountingIncludeHandler.GetIncludeFileContent(const ParentFileName,
   IncludeName: string; out Content, FileName: string): Boolean;
 begin
   Inc(Calls);
+  if ExpectedParent <> '' then
+    AssertEquals(ExpectedParent, ParentFileName, 'Initial include parent filename');
   if SameText(IncludeName, 'outer.inc') then
     Content := 'outer {$I inner.inc}'
   else if SameText(IncludeName, 'inner.inc') then
     Content := 'inner'
+  else if SameText(IncludeName, 'unit.inc') then
+    Content := 'unit Included; interface implementation end.'
   else if SameText(IncludeName, 'scope.inc') then
     Content := 'head' + #10 + '{$IF Declared(Present)}yes{$ELSE}no{$ENDIF} tail'
   else
@@ -484,8 +489,35 @@ begin
   AssertTrue(Rejected, 'Builder must report the unresolved condition as a syntax diagnostic');
 end;
 
+procedure TestStreamSourceFileName;
+var
+  Builder: TPasSyntaxTreeBuilder;
+  Stream: TStringStream;
+  Handler: TCountingIncludeHandler;
+  Root: TSyntaxNode;
+begin
+  Builder := TPasSyntaxTreeBuilder.Create;
+  Stream := TStringStream.Create('{$I unit.inc}');
+  Handler := TCountingIncludeHandler.Create;
+  Handler.ExpectedParent := 'parent/source.pas';
+  Builder.IncludeHandler := Handler;
+  try
+    Root := Builder.Run(Stream, Handler.ExpectedParent);
+    try
+      AssertNotNil(Root, 'Include at the first token must parse');
+      AssertEquals(1, Handler.Calls, 'Include handler calls');
+    finally
+      Root.Free;
+    end;
+  finally
+    Stream.Free;
+    Builder.Free;
+  end;
+end;
+
 procedure RunConditionalReviewTests;
 begin
+  RunTest('Conditional.StreamSourceFileName', TestStreamSourceFileName);
   RunTest('Conditional.BooleanPrecedence', TestBooleanPrecedence);
   RunTest('Conditional.NumericComparisons', TestNumericComparisons);
   RunTest('Conditional.DeclaredResolver', TestDeclaredResolver);

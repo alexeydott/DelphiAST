@@ -1,5 +1,5 @@
 package ForkPackage;
 
-contains Alpha, beta;
+contains Alpha in 'Alpha.pas', beta in 'beta.pas';
 
 end.

@@ -142,6 +142,12 @@ uses
   SimpleParser;
 
 type
+  {$IFDEF FPC}
+  TUnitNameEqualityComparer = class(TEqualityComparer<string>)
+    function Equals(constref Left, Right: string): Boolean; override;
+    function GetHashCode(constref Value: string): UInt32; override;
+  end;
+  {$ENDIF}
   TUnitInfoComparer = class(TComparer<TProjectIndexer.TUnitInfo>)
     function Compare({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Left, Right: TProjectIndexer.TUnitInfo): Integer; override;
   end;
@@ -150,6 +156,16 @@ type
   end;
 
 {$IFDEF FPC}
+function TUnitNameEqualityComparer.Equals(constref Left, Right: string): Boolean;
+begin
+  Result := LowerCase(Left) = LowerCase(Right);
+end;
+
+function TUnitNameEqualityComparer.GetHashCode(constref Value: string): UInt32;
+begin
+  Result := TEqualityComparer<string>.Default.GetHashCode(LowerCase(Value));
+end;
+
 function IsRelativePath(const Path: string): Boolean;
 begin
   Result := True;
@@ -163,6 +179,16 @@ begin
   {$ENDIF}
 end;
 {$ENDIF}
+
+function UnitNameComparer: IEqualityComparer<string>;
+begin
+  {$IFDEF FPC}
+  // FPC 3.2's ordinal string comparer can have an uninitialized hash service.
+  Result := TUnitNameEqualityComparer.Create;
+  {$ELSE}
+  Result := TIStringComparer.Ordinal;
+  {$ENDIF}
+end;
 
 function CompareNames(const Left, Right: string): Integer;
 begin
@@ -264,7 +290,7 @@ begin
     if childNode.Typ = ntUnit then begin
       unitName := childNode.GetAttribute(anName);
       unitList.Add(unitName);
-      if not FUnitPaths.ContainsKey(unitName) then begin
+      if not FUnitPaths.ContainsKey(unitName + '.pas') then begin
         unitPath := childNode.GetAttribute(anPath);
         if unitPath <> '' then begin
           if IsRelativePath(unitPath) then
@@ -318,7 +344,7 @@ begin
   FDefinesList := TStringList.Create;
   FDefinesList.Delimiter := ';';
   FDefinesList.StrictDelimiter := true;
-  FParsedUnits := TParsedUnitsCache.Create([doOwnsValues], TIStringComparer.Ordinal);
+  FParsedUnits := TParsedUnitsCache.Create([doOwnsValues], UnitNameComparer);
   FParsedUnitsInfo := TParsedUnits.Create;
   FIncludeFiles := TIncludeFiles.Create;
   FNotFoundUnits := TStringList.Create;
@@ -415,7 +441,7 @@ begin
   FProjectFolder := IncludeTrailingPathDelimiter(ExtractFilePath(fileName));
   FIncludeCache := TIncludeCache.Create;
   try
-    FUnitPaths := TUnitPathsCache.Create(TIStringComparer.Ordinal);
+    FUnitPaths := TUnitPathsCache.Create(UnitNameComparer);
     try
       PrepareDefines;
       PrepareSearchPath;

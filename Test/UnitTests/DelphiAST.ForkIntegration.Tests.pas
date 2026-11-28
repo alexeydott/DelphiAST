@@ -257,8 +257,8 @@ begin
     Indexer.Index(ProjectPath);
     AssertEquals(3,Indexer.ParsedUnits.Count);
     AssertEquals(0,Indexer.Problems.Count);
-    AssertEquals('Alpha',Indexer.ParsedUnits[0].Name);
-    AssertEquals('beta',Indexer.ParsedUnits[1].Name);
+    AssertTrue(SameText('Alpha',Indexer.ParsedUnits[0].Name));
+    AssertTrue(SameText('beta',Indexer.ParsedUnits[1].Name));
     AssertEquals('Main',Indexer.ParsedUnits[2].Name);
     AssertNotNil(Indexer.ParsedUnits[0].SyntaxTree);
     AssertEquals('Alpha',Indexer.ParsedUnits[0].SyntaxTree.GetAttribute(anName));
@@ -269,8 +269,8 @@ begin
     Indexer.Index(ExtractFilePath(ProjectPath)+'ForkPackage.dpk');
     AssertEquals(3,Indexer.ParsedUnits.Count,'Package roots retain their contained units');
     AssertEquals(0,Indexer.Problems.Count);
-    AssertEquals('Alpha',Indexer.ParsedUnits[0].Name);
-    AssertEquals('beta',Indexer.ParsedUnits[1].Name);
+    AssertTrue(SameText('Alpha',Indexer.ParsedUnits[0].Name));
+    AssertTrue(SameText('beta',Indexer.ParsedUnits[1].Name));
     AssertEquals('ForkPackage',Indexer.ParsedUnits[2].Name);
   finally Indexer.Free;end;
 end;

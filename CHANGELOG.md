@@ -22,7 +22,9 @@
   Selecting a target does not enable all older `VERxxx` symbols or mix mutually
   exclusive platform/CPU symbols. Invalid version inputs preserve valid state.
 - Project-indexer compatibility with FPC through portable comparer classes and
-  conditional weak attributes. Parsed project units retain their source filename.
+  conditional weak attributes, path handling and safe case-insensitive key hashing.
+  Parsed project units retain their source filename; repeated explicit unit paths
+  and differently cased cyclic dependencies reuse the same cached unit.
 - Project dependency discovery recognizes the builder's distinct program,
   library and package roots rather than requiring every root to be a unit node.
 

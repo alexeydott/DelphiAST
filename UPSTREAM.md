@@ -71,6 +71,11 @@ scan reaching the terminal NUL is not followed by an unconditional increment.
 The Unicode character-helper changes in stephane128 and fschetterer are also
 already represented by the compiler-guarded identifier implementation.
 
+Additional project-indexer repairs provide FPC path classification and
+case-insensitive hashing without relying on its ordinal comparer's uninitialized
+hash service. Explicit unit paths use the same cache keys for lookup and insertion,
+and dependency discovery handles distinct program, library and package roots.
+
 ### Explicit target compiler version
 
 `Builder.InitDefinesForCompilerVersion(37.0)` clears existing conditional symbols

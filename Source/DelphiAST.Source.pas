@@ -1,4 +1,4 @@
-unit DelphiAST.Source;
+﻿unit DelphiAST.Source;
 
 {$IFDEF FPC}{$MODE DELPHI}{$ENDIF}
 
@@ -127,11 +127,15 @@ end;
 
 function MergeSourceSpans(const Values: TSourceSpans): TSourceSpans;
 var Items: TList<TSourceSpan>; Item, Previous: TSourceSpan;
+  Comparer: IComparer<TSourceSpan>;
 begin
   Items := TList<TSourceSpan>.Create;
   try
     for Item in Values do if Item.IsValid then Items.Add(Item);
-    Items.Sort(TSpanComparer.Create);
+    // Sort need not retain a const interface argument for short lists. Give the
+    // newly created comparer a managed owner even when no comparison occurs.
+    Comparer := TSpanComparer.Create;
+    Items.Sort(Comparer);
     SetLength(Result, 0);
     for Item in Items do
     begin

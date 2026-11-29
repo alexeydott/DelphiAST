@@ -1,4 +1,4 @@
-unit DelphiAST.ProjectIndexer;
+﻿unit DelphiAST.ProjectIndexer;
 
 {$IFDEF FPC}{$MODE DELPHI}{$ENDIF}
 
@@ -219,6 +219,7 @@ var
   info    : TUnitInfo;
   kv      : TPair<string,TSyntaxNode>;
   unitPath: string;
+  comparer: IComparer<TUnitInfo>;
 begin
   Clear;
   Capacity := parsedUnits.Count;
@@ -238,7 +239,8 @@ begin
   end;
 
   TrimExcess;
-  Sort(TUnitInfoComparer.Create);
+  comparer := TUnitInfoComparer.Create;
+  Sort(comparer);
 end;
 
 { TProjectIndexer.TIncludeFiles }
@@ -248,6 +250,7 @@ var
   info: TIncludeFileInfo;
   kv  : TPair<string,TIncludeInfo>;
   p   : integer;
+  comparer: IComparer<TIncludeFileInfo>;
 begin
   Clear;
   Capacity := includeCache.Count;
@@ -263,7 +266,8 @@ begin
   end;
 
   TrimExcess;
-  Sort(TIncludeInfoComparer.Create);
+  comparer := TIncludeInfoComparer.Create;
+  Sort(comparer);
 end;
 
 { TProjectIndexer.TProblems }

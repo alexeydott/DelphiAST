@@ -197,3 +197,11 @@ filtering, directive AST nodes and subsequent implementation declarations are
 preserved. Requests made inside a directive callback take effect when that
 callback returns; callbacks should not inspect the next token before returning.
 This is a local correction to the integrated directive handling.
+
+### Comparer ownership in repeated runs
+
+Source-span merging and project unit/include sorting retain their comparers in
+local interface variables. Short or empty list sorts may return without retaining
+a temporary comparer passed as a const interface argument. Explicit local
+ownership releases that object on every exit and prevents accumulation during
+repeated parsing. Comparers are per call; no global cache is introduced.

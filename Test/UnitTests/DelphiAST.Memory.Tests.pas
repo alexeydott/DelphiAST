@@ -1,4 +1,4 @@
-unit DelphiAST.Memory.Tests;
+﻿unit DelphiAST.Memory.Tests;
 {$IFDEF FPC}{$MODE DELPHI}{$ENDIF}
 interface
 procedure RunMemoryTests;
@@ -161,8 +161,37 @@ begin
   finally Context.Free; end;
 end;
 
+procedure TestRepeatedSpanMergeLifetime;
+var Values, Merged: TSourceSpans; I, Count, J: Integer;
+  {$IFNDEF FPC}Before, After: NativeUInt;{$ENDIF}
+begin
+  for Count := 0 to 2 do
+  begin
+    SetLength(Values, Count);
+    for J := 0 to Count - 1 do
+    begin
+      Values[J] := Default(TSourceSpan);
+      Values[J].FileName := 'anonymous.pas'; Values[J].SourceId := 1;
+      Values[J].StartOffset := J * 2; Values[J].EndOffset := J * 2 + 1;
+      Values[J].StartCharacter := J * 2; Values[J].EndCharacter := J * 2 + 1;
+    end;
+    Merged := MergeSourceSpans(Values); Merged := nil;
+    {$IFNDEF FPC}Before := GetHeapStatus.TotalAllocated;{$ENDIF}
+    for I := 1 to 20000 do Merged := MergeSourceSpans(Values);
+    if Count = 0 then AssertEquals(0, Length(Merged))
+    else AssertEquals(1, Length(Merged));
+    Merged := nil;
+    {$IFNDEF FPC}
+    After := GetHeapStatus.TotalAllocated;
+    AssertTrue(Int64(After) - Int64(Before) < 4096,
+      'Repeated span merging must release its comparer, including empty and singleton inputs');
+    {$ENDIF}
+  end;
+end;
+
 procedure RunMemoryTests;
 begin
+  RunTest('Memory.RepeatedSpanMergeLifetime',TestRepeatedSpanMergeLifetime);
   RunTest('Memory.BoundedExactPool',TestBoundedExactPool);
   RunTest('Memory.TreeOwnershipAndWireEquality',TestTreeOwnershipAndWireEquality);
   RunTest('Memory.CommentsBelongToCurrentRun',TestCommentsBelongToCurrentRun);

@@ -1,4 +1,4 @@
-# Memory ownership and profiling
+﻿# Memory ownership and profiling
 
 DelphiAST reuses short token/name strings in an exact, case-sensitive pool owned
 by one parser wrapper. Each `Run` starts a fresh pool and releases its dictionary
@@ -106,3 +106,11 @@ python Test/Memory/test-profile.py --exe '<output>/MemoryProfile.exe'
 
 The shared Delphi/FPC suite covers pool limits and managed ownership, surviving
 ASTs/clones, binary equivalence, error cleanup and concurrent independent jobs.
+
+### Comparer ownership in repeated runs
+
+Source-span merging and project unit/include sorting retain their comparers in
+local interface variables. Short or empty list sorts may return without retaining
+a temporary comparer passed as a const interface argument. Explicit local
+ownership releases that object on every exit and prevents accumulation during
+repeated parsing. Comparers are per call; no global cache is introduced.

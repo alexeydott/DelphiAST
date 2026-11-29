@@ -38,6 +38,45 @@ With DelphiAST you can take real Delphi code and get an abstract syntax tree. On
 
 FreePascal and Lazarus compatible.
 
+#### Memory improvements
+
+- Short token/name strings are reused in a bounded, builder-owned pool reset for
+  each parse, with no process-wide string cache or shared mutable pool between jobs.
+- Source-range scratch buffers, document maps and node markers are released after
+  finalization, including failure paths. Delphi UTF-16 offsets avoid identity
+  maps, and line indexes grow with the actual line count.
+- Clones can share private immutable span storage while public getters and
+  setters preserve independent ownership. Returned trees and clones remain valid
+  after the builder and pool are freed.
+- Source-span, unit and include sorting use explicitly owned local comparers.
+  Empty and singleton sorts release their temporary objects, preventing retained
+  allocations from accumulating across repeated parses.
+
+#### Validation scale and memory evidence (anonymized)
+
+A **2026-11-29** inventory of the private source trees contains **38,076 regular `.pas`
+files (approximately 1.6 GB)** before filtering, without following symbolic links
+or directory junctions. The parser was exercised through full and unchanged
+incremental indexing passes on a **filtered subset of 23,742 `.pas` files
+(approximately 1.0 GB)**, using Windows x64 Release. Selection excludes backup
+and build paths and generated-file patterns, removes exact-content copies, and
+prefers the primary library version when unit names overlap. Both sizes count
+raw `.pas` bytes and exclude separate include files.
+The mixed inputs include unsupported dialects and invalid fixtures, which produce
+explicit diagnostics or consumer-side text fallbacks.
+
+In a separate anonymous expression-parsing fixture repeated **1,000 times**,
+retained live-heap growth after disposing builders and trees fell from
+**320,000 bytes to zero additional bytes after warm-up**. Live trees and allocator
+reservations still require working memory. See [memory profiling](MEMORY.md) for
+the allocation metrics and reproducible profiling tools.
+
+The associated indexer's [staged end-to-end measurements](https://github.com/alexeydott/delphi-lookup#performance-and-validation-scale-anonymized)
+also include buffering, database writes, cache state and background-load effects.
+Native DelphiLSP has a separate compiler model and memory budget. Corpus paths,
+identifiers, configurations and detailed reports remain private and excluded from
+version control.
+
 #### Sample input
 ```delphi
 unit Unit1;

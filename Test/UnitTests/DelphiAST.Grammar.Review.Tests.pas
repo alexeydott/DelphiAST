@@ -325,6 +325,21 @@ begin
  finally Root.Free;end;
 end;
 
+procedure TestPredefinedStringTypeAliases;
+const Source = 'unit LocalStringAliases; interface type ' +
+  'AnsiString = string; ShortString = string; WideString = string; UnicodeString = string; ' +
+  'implementation procedure Work; type AnsiString = string; begin end; end.';
+var Root: TSyntaxNode;
+begin
+  ParseWithoutTree(Source);
+  Root := ParseSource(Source);
+  try
+    AssertEquals(5, CountDescendants(Root, ntTypeDecl));
+    AssertEquals('AnsiString', FindDescendant(Root, ntTypeDecl).GetAttribute(anName));
+    AssertNotNil(FindDescendant(Root, ntImplementation));
+  finally Root.Free; end;
+end;
+
 procedure RunGrammarReviewTests;
 begin
   RunTest('Grammar.Diagnostics.ErrorCoordinates',TestErrorCoordinates);
@@ -340,6 +355,7 @@ begin
   RunTest('Grammar.RecordVariant.NamedTag', TestNamedRecordVariantTag);
   RunTest('Grammar.RecordVariant.QualifiedTypes', TestQualifiedRecordVariantTypes);
   RunTest('Grammar.Types.OpenArrayAndInitializer', TestOpenArrayAndGenericInitializer);
+  RunTest('Grammar.Types.PredefinedStringAliases', TestPredefinedStringTypeAliases);
   RunTest('Grammar.Types.UnicodeString', TestUnicodeStringType);
   RunTest('Grammar.Source.Utf8Bom', TestSourceWithUtf8Bom);
 end;

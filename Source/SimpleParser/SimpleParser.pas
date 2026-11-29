@@ -4620,7 +4620,13 @@ end;
 
 procedure TmwSimplePasPar.TypeName;
 begin
-  Expected(ptIdentifier);
+  // These predefined type names are identifiers and can be shadowed locally.
+  // The unqualified string keyword remains reserved.
+  if (TokenID = ptString) and
+    (ExID in [ptAnsiString, ptShortString, ptWideString, ptUnicodeString]) then
+    NextToken
+  else
+    Expected(ptIdentifier);
   if TokenId = ptLower then
     TypeParams;
 end;
@@ -5039,7 +5045,9 @@ procedure TmwSimplePasPar.TypeSection;
 begin
   Expected(ptType);
 
-  while (TokenID in [ptIdentifier, ptSquareOpen]) do
+  while (TokenID in [ptIdentifier, ptSquareOpen]) or
+    ((TokenID = ptString) and
+      (ExID in [ptAnsiString, ptShortString, ptWideString, ptUnicodeString])) do
   begin
     if TokenID = ptSquareOpen then
       CustomAttribute

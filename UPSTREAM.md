@@ -208,3 +208,11 @@ repeated parsing. Comparers are per call; no global cache is introduced.
 
 Same-sequence span ordering has explicit source/offset tie breakers, so merging
 does not depend on sort stability when multiple ranges occupy one source line.
+
+### Predefined string aliases
+
+Type declarations accept local aliases named `AnsiString`, `ShortString`,
+`WideString` and `UnicodeString`, including routine-local type sections. These
+predefined names are identifiers that can be shadowed; the `string` keyword
+remains reserved. This corrects the integrated lexer's string-token treatment
+at declaration names without changing built-in string type parsing.

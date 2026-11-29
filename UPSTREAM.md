@@ -205,3 +205,6 @@ local interface variables. Short or empty list sorts may return without retainin
 a temporary comparer passed as a const interface argument. Explicit local
 ownership releases that object on every exit and prevents accumulation during
 repeated parsing. Comparers are per call; no global cache is introduced.
+
+Same-sequence span ordering has explicit source/offset tie breakers, so merging
+does not depend on sort stability when multiple ranges occupy one source line.

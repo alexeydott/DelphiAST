@@ -110,6 +110,15 @@ begin
   if Left.StartSequence > Right.StartSequence then Exit(1);
   if Left.EndSequence < Right.EndSequence then Exit(-1);
   if Left.EndSequence > Right.EndSequence then Exit(1);
+  // A sort need not preserve insertion order for spans on the same line.
+  if Left.SourceId < Right.SourceId then Exit(-1);
+  if Left.SourceId > Right.SourceId then Exit(1);
+  Result := CompareStr(Left.FileName, Right.FileName);
+  if Result <> 0 then Exit;
+  if Left.StartOffset < Right.StartOffset then Exit(-1);
+  if Left.StartOffset > Right.StartOffset then Exit(1);
+  if Left.EndOffset < Right.EndOffset then Exit(-1);
+  if Left.EndOffset > Right.EndOffset then Exit(1);
   Result := 0;
 end;
 

@@ -319,3 +319,7 @@ resolver using the existing lexer callback. Contexts remain caller-owned and mus
 outlive their builders. Exact profiles remove implicit version defines; parsing
 still targets the supported Delphi grammar and does not infer missing compiler
 semantics or manufacture declarations.
+
+The memory profiler consumes selected-context define policy, switch states and
+integer operands as well, and diagnoses missing required includes instead of
+measuring an AST with silently omitted dependencies.

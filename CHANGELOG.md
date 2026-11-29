@@ -116,3 +116,7 @@
 
 See [UPSTREAM.md](UPSTREAM.md#additional-community-integrations) for contribution
 attribution, compatible adaptations and API details.
+
+The memory profiler consumes selected-context define policy, switch states and
+integer operands as well, and diagnoses missing required includes instead of
+measuring an AST with silently omitted dependencies.

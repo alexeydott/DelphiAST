@@ -32,12 +32,15 @@ def main():
     with tempfile.TemporaryDirectory(prefix='ast-profile-') as tmp:
         root=Path(tmp); unit=root/'Example.pas'; inc=root/'fields.inc'; bad=root/'Broken.pas'
         unit.write_bytes(('unit Example; interface {$IFDEF JOB_CONTEXT}type TItem = class '+
-            '{$I fields.inc} end;{$ELSE}invalid syntax{$ENDIF} implementation end.').encode('utf-16'))
+            '{$I fields.inc} end;{$ELSE}invalid syntax{$ENDIF} '+
+            '{$IFOPT R-}invalid syntax{$ENDIF}{$IF INPUT_LEVEL<>7}invalid syntax{$IFEND} '+
+            '{$IFDEF VER360}invalid syntax{$ENDIF}implementation end.').encode('utf-16'))
         inc.write_bytes(b'Value: string;\r\nOther: string;')
         bad.write_text('unit Broken; interface implementation procedure Incomplete(',encoding='utf-8')
         manifest=root/'files.txt'; manifest.write_text(str(unit)+'\n'+str(bad)+'\n',encoding='utf-8')
         context=root/'context.json'; context.write_text(json.dumps(dict(schemaVersion=1,
             compilerVersion=36,rtlVersion=36,defines=['JOB_CONTEXT'],includePaths=[str(root)],
+            inheritCompilerDefines=False,conditionalSwitches=['R+'],conditionalValues=['INPUT_LEVEL=7'],
             searchPaths=[],browsingPaths=[])),encoding='utf-8')
         result=run(args.exe, '@'+str(manifest),1,1,'repeated',262144,context)
         assert result['filesParsed']==1 and result['filesFailed']==1
@@ -45,6 +48,12 @@ def main():
         streamed=run(args.exe, '@'+str(manifest),1,0,'repeated',262144,context)
         assert streamed['filesParsed']==1 and streamed['filesFailed']==1
         assert streamed['binarySHA256']==[]
+        missing=root/'NeedsInclude.pas'
+        missing.write_text('unit NeedsInclude; interface {$I NotGenerated.inc} implementation end.', encoding='utf-8')
+        manifest.write_text(str(missing)+'\n',encoding='utf-8')
+        unavailable=run(args.exe,'@'+str(manifest),1,0,'repeated',262144,context)
+        assert unavailable['filesParsed']==0 and unavailable['filesFailed']==1
+        assert 'Include file not found' in str(unavailable['errors'])
         rejected=subprocess.run([str(args.exe),'@'+str(manifest),'1','1'],capture_output=True,timeout=20)
         assert rejected.returncode!=0
     print('PASS: equivalent ASTs, isolated workers, bounded pools, explicit contexts and streaming retention')

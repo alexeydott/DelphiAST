@@ -18,7 +18,7 @@ implementation
 uses System.IOUtils, DelphiAST.Source;
 
 function LoadProfileContext(const FileName: string): TPasParserContext;
-var Parsed: TJSONValue; Obj: TJSONObject;
+var Parsed: TJSONValue; Obj: TJSONObject; Switches,Values:TArray<string>;
   function Strings(const Name: string): TArray<string>;
   var Items: TJSONArray; I: Integer;
   begin
@@ -31,8 +31,12 @@ begin
     if not (Parsed is TJSONObject) then raise Exception.Create('Invalid compiler context');
     Obj:=TJSONObject(Parsed);
     if Obj.GetValue<Integer>('schemaVersion')<>1 then raise Exception.Create('Unsupported compiler context');
+    Switches:=nil; Values:=nil;
+    if Obj.GetValue<TJSONArray>('conditionalSwitches',nil)<>nil then Switches:=Strings('conditionalSwitches');
+    if Obj.GetValue<TJSONArray>('conditionalValues',nil)<>nil then Values:=Strings('conditionalValues');
     Result:=TPasParserContext.Create(Obj.GetValue<Double>('compilerVersion'),Obj.GetValue<Double>('rtlVersion'),
-      Strings('defines'),Strings('includePaths'),Strings('searchPaths')+Strings('browsingPaths'));
+      Strings('defines'),Strings('includePaths'),Strings('searchPaths')+Strings('browsingPaths'),
+      Obj.GetValue<Boolean>('inheritCompilerDefines',True),Switches,Values);
   finally Parsed.Free; end;
 end;
 
@@ -45,6 +49,7 @@ var Directory, Candidate, Name: string; Directories: TArray<string>;
 begin
   Result:=False; FileName:=''; Content:='';
   Name:=IncludeName.Replace('*',TPath.GetFileNameWithoutExtension(ParentFileName));
+  if not TPath.HasValidPathChars(Name,False) then raise EIncludeError.Create('Invalid include filename: '+IncludeName);
   Directories:=[ExtractFilePath(ParentFileName)];
   if FContext<>nil then Directories:=Directories+FContext.IncludePaths+FContext.SearchPaths;
   for Directory in Directories do
@@ -53,5 +58,6 @@ begin
     if not TFile.Exists(Candidate) then Continue;
     Content:=ReadSourceFile(Candidate); FileName:=Candidate; Exit(True);
   end;
+  raise EIncludeError.Create('Include file not found: '+IncludeName);
 end;
 end.

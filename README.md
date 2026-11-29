@@ -19,6 +19,25 @@ This maintained fork integrates current upstream syntax fixes and selected
 community contributions. See [upstream compatibility and attribution](UPSTREAM.md)
 for supported changes and API notes.
 
+Explicit `FragmentKind` modes parse interface declarations, implementation
+declarations or statements without adding a synthetic module. Fragments retain
+physical UTF-16 ranges and include provenance; the default parser still requires
+a complete module. Identifier and expression validation rejects missing operands
+with syntax diagnostics instead of internal AST stack errors.
+
+Source markers are retained only for active parser frames. Typed constant
+subtrees transfer to their final owner without a temporary deep copy, reducing
+transient memory while preserving the full AST, cloning and serialization.
+Scope/import graph traversal uses an explicit work stack, preserving lexical
+order and context without exhausting the call stack on long expression chains.
+Class method declarations accept the compiler-supported `export` directive,
+retaining both declaration and implementation extraction.
+Strict identifier checks preserve writable casts through predefined string types,
+including namespace-qualified types, and empty anonymous-method invocations.
+Old-style `object` types support nested constants/types and class members. Their
+methods and properties retain distinct AST nodes, name selections and source ranges for
+indexing and scope/import graphs.
+
 Conditional `SizeOf` expressions use selected-target built-in type sizes.
 Unsupported layouts remain diagnostic, and include nesting is bounded even
 when conditional processing is disabled. See the conditional-compilation
@@ -36,7 +55,8 @@ on Win32 and Win64, including deterministic grammar and mutation fuzzing.
 The shared FPC/Linux suite also runs in [GitHub Actions](https://github.com/alexeydott/DelphiAST/actions).
 With DelphiAST you can take real Delphi code and get an abstract syntax tree. One unit at time and without a symbol table though. 
 
-FreePascal and Lazarus compatible.
+FreePascal and Lazarus can compile the library. Parsing targets Delphi grammar;
+other Pascal dialects require explicit grammar support and a matching context.
 
 #### Memory improvements
 
@@ -54,16 +74,29 @@ FreePascal and Lazarus compatible.
 
 #### Validation scale and memory evidence (anonymized)
 
-A **2026-11-29** inventory of the private source trees contains **38,076 regular `.pas`
-files (approximately 1.6 GB)** before filtering, without following symbolic links
-or directory junctions. The parser was exercised through full and unchanged
-incremental indexing passes on a **filtered subset of 23,742 `.pas` files
-(approximately 1.0 GB)**, using Windows x64 Release. Selection excludes backup
-and build paths and generated-file patterns, removes exact-content copies, and
-prefers the primary library version when unit names overlap. Both sizes count
-raw `.pas` bytes and exclude separate include files.
-The mixed inputs include unsupported dialects and invalid fixtures, which produce
-explicit diagnostics or consumer-side text fallbacks.
+The expanded **2026-11-29** parser/extraction audit covers **72,304 unique inputs**
+and **1,948,960,099 raw bytes (approximately 1.95 GB)** across `.pas`, `.inc`,
+`.dpr`, `.dpk`, `.lpr` and `.pp`. Hidden entries, backups, confirmed generated
+copies and exact SHA-256 duplicates are excluded; distinct library-version and
+platform sources are retained. Handwritten implementation/binding units are not
+discarded solely because of their filenames. Includes reached during parsing
+can add work beyond these raw selected-input bytes.
+The selected count includes **35,156 `.pas` files** after deduplication.
+
+This is a mixed-language and mixed-context stress corpus, including incomplete
+fragments, unsupported dialects, templates and invalid fixtures. Full parser and
+consumer extraction passes complete without process crashes, audit timeouts or
+internal stack/assertion diagnostics. Missing indexable symbols are classified
+separately from failed parsing; this does not establish compiler compatibility
+for every input or dialect. Input hashes remain unchanged.
+
+In an independent anonymous **100,000-element typed-constant** example, peak
+working set fell from approximately **135 MB to 89 MB (34%)**, and sampled
+private bytes from **128 MB to 83 MB (36%)** after releasing completed markers
+and avoiding a temporary typed-constant subtree copy. These are fresh-process
+parser/extraction measurements, alternating builds with one warm-up per build
+and medians of three measured runs; memory is sampled every 10 ms. Run times
+remained comparable. They do not describe native DelphiLSP memory or SQL writes.
 
 In a separate anonymous expression-parsing fixture repeated **1,000 times**,
 retained live-heap growth after disposing builders and trees fell from

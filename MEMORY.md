@@ -6,6 +6,13 @@ on success or failure. There is no process-wide string cache, string-ID storage,
 global pool lifetime or cross-job mutable dictionary. Each concurrent job uses
 its own builder; a caller-owned immutable target context may be shared read-only.
 
+Completed source-marker entries are removed while parsing rather than accumulating
+until the end of a large input. Temporary section lookup suspends and restores its
+original marker. Typed constant type/value subtrees transfer to their final owner
+instead of briefly retaining a deep copy; the returned AST remains complete.
+Large include expansions and a caller retaining large trees can still dominate
+the peak. Scope graph traversal uses a heap work stack for deep expression chains.
+
 ## Pool policy and ownership
 
 `Builder.Lexer.StringPoolBudget` defaults to **262144** accounting bytes. Set it

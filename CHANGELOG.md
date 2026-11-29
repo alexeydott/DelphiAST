@@ -4,6 +4,14 @@
 
 ### Added
 
+- Anonymized validation evidence for 72,304 unique Pascal source inputs
+  (approximately 1.95 GB raw bytes) across six source suffixes. Private corpus
+  details remain outside version control.
+- A separate anonymous 100,000-element typed-constant memory comparison:
+  approximately 34% lower peak working set and 36% lower sampled private bytes,
+  with comparable parse/extraction time; SQL and native LSP metrics are separate.
+- Explicit native declaration and statement fragment contexts, preserving original
+  source ranges without synthetic module names or shifted coordinates.
 - Bounded exact token/name string reuse per parsing run, with opt-out and admission
   statistics. Managed AST strings remain valid independently of the pool.
 - A Windows profiling command for retained AST heap, concurrent parsing peaks,
@@ -28,6 +36,28 @@
 
 ### Fixed
 
+- Parse constants, nested types and class members in old-style objects, and preserve object
+  method/property AST nodes, declaration-name selections and physical ranges.
+- Preserve writable predefined-string casts, namespace-qualified string types
+  and empty immediate anonymous-method calls under stricter syntax validation.
+- Accept the compiler-supported `export` directive on class methods, preserving
+  complete declaration and implementation parsing.
+- Validate identifier tokens and reject missing expression operands with syntax
+  errors instead of silently consuming punctuation or failing in AST construction.
+- Validate character-code prefixes, empty grouped expressions and expression arity;
+  report source syntax errors and release rejected temporary expression clones.
+- Preserve empty postfix invocations, including immediately invoked anonymous
+  methods, while rejecting empty grouped operands; iterate postfix selector chains.
+- Handle empty actual parameter lists and bare default-property directives
+  explicitly when validating expression boundaries.
+- Keep legal empty control-flow bodies at statement boundaries while rejecting
+  missing operands, and reject missing module headers before constructing an AST.
+- Release completed source markers during parsing and transfer typed constant
+  subtrees to their final owner without temporarily cloning large value tables.
+- Preserve forward progress in silent lookahead probes while validating identifiers
+  in reporting parsers.
+- Traverse scope/import graphs iteratively, preserving lexical order and scope
+  context for deep expression trees without recursive stack exhaustion.
 - Reused builders clear comments before parsing the next source.
 - Released parser range/marker scratch storage after completion or failure,
   streamed ordered source segments, removed Delphi UTF-16 identity offset maps

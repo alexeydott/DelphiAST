@@ -163,6 +163,7 @@ const
     ptAbstract,
     ptCdecl,
     ptDynamic,
+    ptExport,
     ptMessage,
     ptOverride,
     ptOverload,
@@ -1483,7 +1484,8 @@ end;
 procedure TmwSimplePasPar.StorageDefault;
 begin
   ExpectedEx(ptDefault);
-  StorageExpression;
+  // An indexed property's bare "default;" has no constant expression.
+  if TokenID <> ptSemicolon then StorageExpression;
 end;
 
 procedure TmwSimplePasPar.StorageNoDefault;
@@ -2872,7 +2874,7 @@ begin
       begin
         RaiseStatement;
       end;
-    ptSemiColon:
+    ptSemiColon, ptEnd, ptElse, ptExcept, ptFinally, ptFinalization, ptUntil:
       begin
         EmptyStatement;
       end;
@@ -2983,7 +2985,9 @@ begin
   while TokenID = ptPoint do
   begin
     DotOp;
-    Identifier;
+    // Predefined string types share ptString (including AnsiString). They can
+    // be namespace-qualified in writable casts, but are not declaration names.
+    if TokenID = ptString then StringStatement else Identifier;
   end;
 end;
 
@@ -3026,6 +3030,8 @@ end;
 
 procedure TmwSimplePasPar.ExpressionList;
 begin
+  // Empty actual parameter lists are valid; missing operands are not.
+  if TokenID = ptRoundClose then Exit;
   Expression;
   if TokenID = ptAssign then
     begin
@@ -3104,6 +3110,7 @@ begin
     ptRoundOpen:
       begin
         RoundOpen;
+        if TokenID = ptRoundClose then SynError(InvalidExpression);
         ExpressionList;
         RoundClose;
       end;
@@ -3140,21 +3147,26 @@ begin
       end;
     ptFunction, ptProcedure:
       AnonymousMethod;
+  else
+    SynError(InvalidExpression);
   end;
 
-  while TokenID = ptSquareOpen do
-    IndexOp;
-
-  while TokenID = ptPointerSymbol do
-    PointerSymbol;
-
-  if TokenID = ptRoundOpen then
-    Factor;
-
-  while TokenID = ptPoint do
+  while True do
   begin
-    DotOp;
-    Factor;
+    case TokenID of
+      ptSquareOpen: IndexOp;
+      ptPointerSymbol: PointerSymbol;
+      ptRoundOpen:
+        begin
+          // A postfix invocation can have no arguments; a grouped operand cannot.
+          RoundOpen;
+          ExpressionList;
+          RoundClose;
+        end;
+      ptPoint:
+        begin DotOp; Factor; end;
+    else Break;
+    end;
   end;
 end;
 
@@ -3653,6 +3665,11 @@ end;
 procedure TmwSimplePasPar.VariableReference;
 begin
   case TokenID of
+    ptString:
+    begin
+      StringStatement;
+      VariableTail;
+    end;
     ptRoundOpen:
     begin
       RoundOpen;
@@ -4137,25 +4154,23 @@ begin
 end;
 
 procedure TmwSimplePasPar.ObjectMemberList;
-begin {jdj added ptProperty-call to ObjectProperty 02/07/2001}
+begin
   ObjectVisibility;
   while TokenID in [ptConstructor, ptDestructor, ptFunction, ptIdentifier,
-    ptProcedure, ptProperty] do
+    ptProcedure, ptProperty, ptConst, ptType, ptClass] do
   begin
-    while TokenID = ptIdentifier do
-    begin
-      ObjectField;
-      Semicolon;
-      ObjectVisibility;
-    end;
-    while TokenID in [ptConstructor, ptDestructor, ptFunction, ptProcedure, ptProperty] do
-    begin
-      case TokenID of
-        ptConstructor, ptDestructor, ptFunction, ptProcedure:
-          ObjectMethodHeading;
-        ptProperty:
-          ObjectProperty;
-      end;
+    case TokenID of
+      ptIdentifier:
+        begin ObjectField; Semicolon; end;
+      ptConstructor, ptDestructor, ptFunction, ptProcedure:
+        ObjectMethodHeading;
+      ptProperty:
+        ObjectProperty;
+      ptConst, ptClass:
+        // Object constants and class members share class/record boundaries.
+        ClassMethodOrProperty;
+      ptType:
+        TypeSection;
     end;
     ObjectVisibility;
   end;
@@ -4286,7 +4301,14 @@ begin
 end;
 
 procedure TmwSimplePasPar.StringConstSimple;
+var Literal: string;
 begin
+  if TokenID = ptAsciiChar then
+  begin
+    Literal := Lexer.Token;
+    if Length(Literal)<2 then SynError(InvalidCharString)
+    else if (Literal[2]='$') and (Length(Literal)<3) then SynError(InvalidCharString);
+  end;
   NextToken;
 end;
 
@@ -5631,6 +5653,9 @@ end;
 
 procedure TmwSimplePasPar.Identifier;
 begin
+  // Reporting parsers validate names. Silent speculative parsers must still
+  // advance on a mismatch so an unsuccessful probe cannot stall its caller.
+  if (TokenID <> ptIdentifier) and Assigned(FOnMessage) then Expected(ptIdentifier);
   NextToken;
 end;
 

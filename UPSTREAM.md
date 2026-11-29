@@ -216,3 +216,59 @@ Type declarations accept local aliases named `AnsiString`, `ShortString`,
 predefined names are identifiers that can be shadowed; the `string` keyword
 remains reserved. This corrects the integrated lexer's string-token treatment
 at declaration names without changing built-in string type parsing.
+
+### Strict native fragments and expression boundaries
+
+Local adaptations of the integrated declaration and statement entry points add
+`TPasFragmentKind`: `pfNone` (the existing complete-module default),
+`pfInterfaceDeclarations`, `pfImplementationDeclarations` and `pfStatements`.
+Explicit fragments use an `ntUnknown` root without fabricating a module, consume
+the complete selected fragment and preserve original UTF-16 ranges, include
+segments, clone ownership and serialization. Fragment modes require full parsing.
+
+Identifier parsing now validates the token before advancing. Required expression
+operands report `InvalidExpression` instead of allowing an empty factor to reach
+AST expression construction. Empty actual argument lists and bare default-property
+directives retain their valid grammar. These are local corrections to the
+integrated parser, rather than imported changes attributed to another fork.
+
+Legal empty statements before enclosing block, branch and exception boundaries
+remain distinct from missing expressions. Default module parsing checks its header
+before building declarations, avoiding complete trees that would otherwise be
+discarded and rebuilt when recovering large standalone declaration fragments.
+
+Completed node frames release their source-marker entries immediately. Temporary
+section lookup suspends and restores a frame without replacing its original
+marker. The final owner of a typed constant receives its type/value subtrees by
+ownership transfer; multiple-name extension points still clone earlier owners.
+Silent lookahead probes retain forward progress on mismatched name tokens while
+reporting parsers validate identifiers. The complete AST and existing wire layout
+are preserved, with no global cache or shared mutable parser state.
+
+Scope/import graph traversal uses an explicit stack of node, scope, section and
+visibility frames. Reverse scheduling preserves the existing lexical traversal
+order and declaration/import identities while handling deep expression chains.
+
+The integrated class-method directive set includes `export`, using the existing
+procedural-directive parser. This local grammar correction preserves full method
+declarations and implementation parsing for compiler-supported exported methods.
+
+Character-code literals require digits after `#` or `#$`; unsupported prefixes
+remain explicit syntax diagnostics. Empty grouped expressions are rejected while
+empty call argument lists remain valid. Expression arity is checked before
+adopting cloned operands, and rejected expression clones are released instead of
+reaching a stack assertion or leaking temporary trees.
+
+Postfix calls, indexing and dereferencing are processed as selectors. Empty
+invocation argument lists, including immediate anonymous-method calls, remain
+valid without accepting an empty grouped operand.
+
+Writable casts consume predefined string-type tokens through their existing
+type grammar, including namespace-qualified casts. Declaration-name validation
+remains strict; string type tokens are not accepted as arbitrary declared names.
+
+Old-style object member parsing reuses the integrated constant/type/class-member declaration
+grammar with object visibility boundaries. Object methods and properties now
+receive distinct AST nodes; method kinds, declaration names, name selections and
+physical ranges survive extraction and graph construction. These are local
+repairs of the object entry points, confirmed against the selected compiler.

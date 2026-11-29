@@ -152,6 +152,7 @@ type
 implementation
 
 type
+  EExpressionShapeError = class(EParserException);
   TOperatorKind = (okUnary, okBinary);
   TOperatorAssocType = (atLeft, atRight);
 
@@ -282,7 +283,22 @@ class procedure TExpressionTools.NodeListToTree(Expr: TList<TSyntaxNode>; Root: 
 var
   Stack: TStack<TSyntaxNode>;
   Node, SecondNode: TSyntaxNode;
+  Operands, Required: Integer;
 begin
+  // Check arity before changing ownership. Malformed expressions must report
+  // source syntax errors rather than underflowing a stack or asserting later.
+  Operands := 0;
+  for Node in Expr do
+    if TOperators.IsOpName(Node.Typ) then
+    begin
+      if TOperators.Items[Node.Typ].Kind = okBinary then Required:=2 else Required:=1;
+      if Operands < Required then
+        raise EExpressionShapeError.Create(Root.Line,Root.Col,Root.FileName,'Missing expression operand');
+      Dec(Operands,Required-1);
+    end
+    else Inc(Operands);
+  if Operands <> 1 then
+    raise EExpressionShapeError.Create(Root.Line,Root.Col,Root.FileName,'Unexpected operands in expression');
   Stack := TStack<TSyntaxNode>.Create;
   try
     for Node in Expr do
@@ -366,13 +382,24 @@ class procedure TExpressionTools.RawNodeListToTree(RawParentNode: TSyntaxNode; R
   NewRoot: TSyntaxNode);
 var
   PreparedNodeList, ReverseNodeList: TList<TSyntaxNode>;
+  Node: TSyntaxNode;
 begin
   try
     PreparedNodeList := PrepareExpr(RawNodeList);
     try
       ReverseNodeList := ExprToReverseNotation(PreparedNodeList);
       try
-        NodeListToTree(ReverseNodeList, NewRoot);
+        try
+          NodeListToTree(ReverseNodeList, NewRoot);
+        except
+          on E: EExpressionShapeError do
+          begin
+            // Validation failed before any cloned root was adopted.
+            for Node in ReverseNodeList do Node.Free;
+            ReverseNodeList.Clear;
+            raise;
+          end;
+        end;
       finally
         ReverseNodeList.Free;
       end;

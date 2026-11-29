@@ -65,7 +65,8 @@ type
     vchInvalidMethod,
     vchInvalidProcedure,
     vchInvalidCircuit,
-    vchInvalidIncludeFile
+    vchInvalidIncludeFile,
+    InvalidExpression
   );
 
   TmwPasCodeInfo = (

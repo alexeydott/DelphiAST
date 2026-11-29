@@ -9,6 +9,8 @@ uses
   SimpleParser.Lexer.Types, DelphiAST.Classes, DelphiAST.Consts, DelphiAST.SimpleParserEx, DelphiAST.Source;
 
 type
+  TPasFragmentKind = (pfNone, pfInterfaceDeclarations, pfImplementationDeclarations, pfStatements);
+
   ESyntaxTreeException = class(EParserException)
   strict private
     FSyntaxTree: TSyntaxNode;
@@ -37,6 +39,7 @@ type
     procedure Clear; inline;
     function Peek: TSyntaxNode; inline;
     function Pop: TSyntaxNode; inline;
+    function SuspendTop: TSyntaxNode;
     procedure RestoreTop(Node: TSyntaxNode);
 
     function Push(Typ: TSyntaxNodeType): TSyntaxNode; overload;
@@ -51,6 +54,7 @@ type
   private type
     TTreeBuilderMethod = procedure of object;
   private
+    FFragmentKind: TPasFragmentKind;
     procedure BuildExpressionTree(ExpressionMethod: TTreeBuilderMethod);
     procedure BuildParametersList(ParametersListMethod: TTreeBuilderMethod);
     procedure RearrangeVarSection(const VarSect: TSyntaxNode);
@@ -201,11 +205,15 @@ type
     procedure NilToken; override;
     procedure Number; override;
     procedure ObjectField; override;
+    procedure ObjectMethodHeading; override;
+    procedure ObjectProperty; override;
     procedure ObjectForward; override;
     procedure ObjectNameOfMethod; override;
     procedure ObjectType; override;
     procedure OutParameter; override;
     procedure PackageFile; override;
+    procedure ParseFile; override;
+    procedure Semicolon; override;
     procedure ParameterFormal; override;
     procedure ParameterName; override;
     procedure PointerSymbol; override;
@@ -213,6 +221,7 @@ type
     procedure ProceduralDirectiveOf; override;
     procedure ProceduralType; override;
     procedure ProcedureHeading; override;
+    procedure ProcedureMethodName; override;
     procedure ProcedureDeclarationSection; override;
     procedure ProcedureProcedureName; override;
     procedure ProgramFile; override;
@@ -304,6 +313,8 @@ type
       OnHandleString: TStringEvent = nil): TSyntaxNode; reintroduce; overload; static;
     procedure InitDefinesForCompilerVersion(AVersion: Double);
     property Comments: TObjectList<TCommentNode> read FComments;
+    /// Explicit standalone context; the default still requires a complete module.
+    property FragmentKind: TPasFragmentKind read FFragmentKind write FFragmentKind;
   end;
 
 implementation
@@ -444,12 +455,19 @@ begin
   Result := FStack.Pop;
   if FMarkers.TryGetValue(Result,Marker) then
   begin
+    FMarkers.Remove(Result);
     Spans := FLexer.SourceTracker.Ranges(Marker,
       (Result.Typ in [ntTypeDecl,ntConstant,ntField,ntFields,ntVariable,ntVariables,ntMethod,ntProperty]) and
       (FLexer.Lexer.TokenID=ptSemiColon));
     if Length(Spans)>0 then Result.SetSourceSpans(Spans,srExact)
     else if Result.SourceRangeKind<>srExact then Result.DeriveSourceSpans;
   end;
+end;
+
+function TNodeStack.SuspendTop: TSyntaxNode;
+begin
+  // Temporary section lookup preserves this frame's source marker.
+  Result := FStack.Pop;
 end;
 
 function TNodeStack.Push(Node: TSyntaxNode): TSyntaxNode;
@@ -1213,7 +1231,7 @@ begin
   if not Assigned(Node.ParentNode) and (FStack.Count > 1) then begin
     // Raw expressions and statements are temporarily detached. Directives
     // belong to the containing section, never to their operand lists.
-    Temp:= FStack.Pop;
+    Temp:= FStack.SuspendTop;
     try
       Result:=GetMainSection(FStack.Peek);
     finally
@@ -1393,6 +1411,7 @@ procedure TPasSyntaxTreeBuilder.ConstSection;
 var
   ConstSect, Temp: TSyntaxNode;
   ConstList, Constant, TypeInfo, Value: TSyntaxNode;
+  NamesRemaining: Integer;
 begin
   ConstSect := TSyntaxNode.Create(ntConstants);
   try
@@ -1409,6 +1428,9 @@ begin
     begin
       TypeInfo := ConstList.FindNode(ntType);
       Value := ConstList.FindNode(ntValue);
+      NamesRemaining := 0;
+      for Constant in ConstList.ChildNodes do
+        if Constant.Typ = ntName then Inc(NamesRemaining);
       for Constant in ConstList.ChildNodes do
       begin
         if Constant.Typ <> ntName then
@@ -1420,9 +1442,19 @@ begin
           Temp.SetSourceSpans(ConstList.SourceSpans,ConstList.SourceRangeKind);
 
           FStack.AddChild(Constant.Clone);
-          if Assigned(TypeInfo) then
-            FStack.AddChild(TypeInfo.Clone);
-          FStack.AddChild(Value.Clone);
+          Dec(NamesRemaining);
+          if NamesRemaining = 0 then
+          begin
+            // Transfer the final owner's subtrees instead of briefly retaining
+            // two complete copies of potentially huge typed constant tables.
+            if Assigned(TypeInfo) then FStack.AddChild(ConstList.ExtractChild(TypeInfo));
+            FStack.AddChild(ConstList.ExtractChild(Value));
+          end
+          else
+          begin
+            if Assigned(TypeInfo) then FStack.AddChild(TypeInfo.Clone);
+            FStack.AddChild(Value.Clone);
+          end;
         finally
           FStack.Pop;
         end;
@@ -2412,6 +2444,33 @@ begin
   end;
 end;
 
+procedure TPasSyntaxTreeBuilder.ObjectMethodHeading;
+begin
+  FStack.PushCompoundSyntaxNode(ntMethod);
+  try
+    case TokenID of
+      ptFunction: FStack.Peek.Attribute[anKind]:=AttributeValues[atFunction];
+      ptProcedure: FStack.Peek.Attribute[anKind]:=AttributeValues[atProcedure];
+    end;
+    inherited;
+    SetCurrentCompoundNodesEndPosition;
+  finally FStack.Pop; end;
+end;
+
+procedure TPasSyntaxTreeBuilder.ObjectProperty;
+begin
+  FStack.Push(ntProperty);
+  try inherited;
+  finally FStack.Pop; end;
+end;
+
+procedure TPasSyntaxTreeBuilder.ProcedureMethodName;
+begin
+  FStack.Peek.SelectionSpan:=Lexer.SourceTracker.Current;
+  FStack.AddChild(ntName).Attribute[anName]:=Lexer.Token;
+  inherited;
+end;
+
 procedure TPasSyntaxTreeBuilder.DoOnComment(Sender: TObject; const Text: string);
 var
   Node: TCommentNode;
@@ -2445,6 +2504,45 @@ begin
   finally
     FStack.Pop;
   end;
+end;
+
+procedure TPasSyntaxTreeBuilder.ParseFile;
+begin
+  if FFragmentKind = pfNone then
+  begin
+    // The AST API requires a module in its default mode. Reject a fragment
+    // before building and discarding its entire tree through IncludeFile.
+    SkipJunk;
+    if not (GenID in [ptLibrary, ptPackage, ptProgram, ptUnit]) then
+      raise EParserException.Create(Lexer.PosXY.Y, Lexer.PosXY.X,
+        Lexer.FileName, 'Expected unit, program, library or package declaration');
+    inherited;
+    Exit;
+  end;
+  SkipJunk;
+  case FFragmentKind of
+    pfInterfaceDeclarations, pfImplementationDeclarations:
+      begin
+        if TokenID = ptUses then UsesClause;
+        while TokenID <> ptNull do
+          if FFragmentKind = pfInterfaceDeclarations then InterfaceDeclaration
+          else DeclarationSection;
+      end;
+    pfStatements:
+      begin
+        Statements;
+        if TokenID <> ptNull then
+          raise EParserException.Create(Lexer.PosXY.Y, Lexer.PosXY.X,
+            Lexer.FileName, 'Unexpected token after statement fragment');
+      end;
+  end;
+end;
+
+procedure TPasSyntaxTreeBuilder.Semicolon;
+begin
+  // The end of a standalone statement fragment is its enclosing boundary.
+  if (FFragmentKind = pfStatements) and (TokenID = ptNull) then Exit;
+  inherited;
 end;
 
 procedure TPasSyntaxTreeBuilder.PackageFile;
@@ -2782,6 +2880,8 @@ end;
 function TPasSyntaxTreeBuilder.Run(SourceStream: TStream; const SourceFileName: string): TSyntaxNode;
 var Complete: Boolean; Spans: TSourceSpans;
 begin
+  if (FFragmentKind <> pfNone) and (ParseMode <> pmFull) then
+    raise EArgumentException.Create('Fragment parsing requires full parse mode');
   try
     Complete := False;
     Lexer.SourceTracker.Reset;
@@ -2795,7 +2895,7 @@ begin
       try
         self.OnMessage := ParserMessage;
         inherited Run(SourceFileName, SourceStream);
-        if Result.Typ = ntUnknown then
+        if (Result.Typ = ntUnknown) and (FFragmentKind = pfNone) then
           raise ESyntaxTreeException.Create(1, 1, Lexer.FileName,
             'Expected unit, program, library or package declaration', nil);
         Complete := True;

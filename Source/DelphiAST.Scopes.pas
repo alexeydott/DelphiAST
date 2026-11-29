@@ -149,8 +149,18 @@ begin
 end;
 
 procedure TScopeGraph.Walk(Node: TSyntaxNode; Scope: Integer; const Section, Visibility: string);
+type
+  TWalkFrame = record
+    Node: TSyntaxNode;
+    Scope: Integer;
+    Section, Visibility: string;
+  end;
+var Pending: TStack<TWalkFrame>; Current: TWalkFrame;
+
+procedure Visit(Node: TSyntaxNode; Scope: Integer; const Section, Visibility: string);
 var Child, Name, TypeNode: TSyntaxNode; NextScope, Id: Integer;
   NextSection, NextVisibility, Kind: string; Entry: TScopeDeclaration; Import: TScopeImport;
+  Frame: TWalkFrame; I: Integer;
 begin
   NextScope:=Scope; NextSection:=Section; NextVisibility:=Visibility;
   if Node.Typ in [ntInterface,ntImplementation] then
@@ -198,7 +208,22 @@ begin
   end;
   if Node.Typ in [ntStatements,ntFor,ntExceptionHandler,ntAnonymousMethod] then
     NextScope:=AddScope(Node,Scope,-1,'','block',Section);
-  for Child in Node.ChildNodes do Walk(Child,NextScope,NextSection,NextVisibility);
+  Frame.Scope:=NextScope; Frame.Section:=NextSection; Frame.Visibility:=NextVisibility;
+  for I:=Integer(Node.ChildCount)-1 downto 0 do
+  begin Frame.Node:=Node.ChildNode[I]; Pending.Push(Frame); end;
+end;
+
+begin
+  Pending:=TStack<TWalkFrame>.Create;
+  try
+    Current.Node:=Node; Current.Scope:=Scope;
+    Current.Section:=Section; Current.Visibility:=Visibility; Pending.Push(Current);
+    while Pending.Count>0 do
+    begin
+      Current:=Pending.Pop;
+      Visit(Current.Node,Current.Scope,Current.Section,Current.Visibility);
+    end;
+  finally Pending.Free; end;
 end;
 
 constructor TScopeGraph.Create(Root: TSyntaxNode; const ConfigurationKey: string);

@@ -10,7 +10,7 @@ implementation
 
 uses
   Classes, SysUtils, DelphiAST, DelphiAST.Classes, DelphiAST.Consts,
-  DelphiAST.Memory.Tests, DelphiAST.Scopes.Tests, DelphiAST.Source.Tests, DelphiAST.Fragment.Tests, DelphiAST.ContextCoverage.Tests, DelphiAST.ParserContext.Tests, DelphiAST.Writer, DelphiAST.TestFramework, DelphiAST.TestSupport,
+  DelphiAST.Memory.Tests, DelphiAST.Scopes.Tests, DelphiAST.Source.Tests, DelphiAST.Fragment.Tests, DelphiAST.ContextCoverage.Tests, DelphiAST.ParserContext.Tests, DelphiAST.LanguageFeatures.Tests, DelphiAST.Writer, DelphiAST.TestFramework, DelphiAST.TestSupport,
   DelphiAST.Actualization.Tests, DelphiAST.AST.Review.Tests,
   DelphiAST.Binary.Review.Tests, DelphiAST.Conditional.Review.Tests,
   DelphiAST.Grammar.Review.Tests, DelphiAST.ForkIntegration.Tests, DelphiAST.Serialize.Binary;
@@ -255,6 +255,7 @@ begin
   RunFragmentTests;
   RunContextCoverageTests;
   RunParserContextTests;
+  RunLanguageFeaturesTests;
   RunForkIntegrationTests;
   RunActualizationTests;
   RunASTReviewTests;

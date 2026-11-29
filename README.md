@@ -49,6 +49,20 @@ Complex source-frame finalization avoids an FPC inliner compiler failure.
 These portability repairs do not imply support for every FPC syntax extension,
 replacement macro, language mode or source compiler context.
 
+Opt-in [FPC source features](LANGUAGE-FEATURES.md) add bounded object-like macros,
+explicit compiler include values, mode-aware lexical rules, generic and low-level
+declarations, symbolic operators and MacPas conditionals. Generated names retain
+explicit physical-range limitations. Optional per-run declaration-presence scopes
+help conditionals without inventing unknown external declarations.
+
+A focused **2026-11-29** repeat of **65** unresolved inputs extracts **41,403**
+records from **41** inputs: **29** full parses and **12** interface recoveries;
+**24** retain explicit fallback. All **65** isolated SQLite/FTS checks and **118**
+identifier searches pass. All **201** headless checks pass under Delphi Win32,
+Delphi Win64 and Windows FPC. Earlier 11 positive context cases retain their
+53,921 records; the default 774-input check loses no AST positives. This is a
+focused repeat, not a new full-corpus or performance measurement. Details stay local.
+
 Immutable parser contexts can opt out of automatic Delphi version defines and
 supply copied compiler-switch states and verified integer conditional operands.
 `$IFOPT` distinguishes on/off, a known non-Boolean option (both signs false), and

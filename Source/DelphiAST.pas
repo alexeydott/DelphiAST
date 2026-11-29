@@ -54,8 +54,21 @@ type
   TPasSyntaxTreeBuilder = class(TmwSimplePasParEx)
   private type
     TTreeBuilderMethod = procedure of object;
+    TDeclarationScope = class(TDictionary<string, Boolean>)
+      PreviousRoutine: string;
+      Prototype: Boolean;
+      Routine: Boolean;
+    end;
+    TDeclarationScopes = TObjectList<TDeclarationScope>;
   private
+    FTrackDeclarations:Boolean;
+    FDeclarationScopes:TDeclarationScopes;
+    FExternalResolver:TResolveDeclarationEvent;
     FFragmentKind: TPasFragmentKind;
+    procedure EnterDeclarationScope(Prototype:Boolean=False; Routine:Boolean=False);
+    procedure LeaveDeclarationScope;
+    procedure DeclareLocal(const Name:string; ParentScope:Boolean=False);
+    function ResolveLocalDeclaration(Sender:TmwBasePasLex; const Identifier:string; out Declared:Boolean):Boolean;
     procedure BuildExpressionTree(ExpressionMethod: TTreeBuilderMethod);
     procedure BuildParametersList(ParametersListMethod: TTreeBuilderMethod);
     procedure RearrangeVarSection(const VarSect: TSyntaxNode);
@@ -115,6 +128,13 @@ type
     procedure ClassType; override;
     procedure CompilerDirective; override;
     procedure CompoundStatement; override;
+    procedure FPCBitpackedType; override;
+    procedure FPCParameterLocation; override;
+    procedure FPCRoutineDirective; override;
+    procedure FPCOperatorHeading; override;
+    procedure FPCOperatorName; override;
+    procedure FPCOperatorSymbol; override;
+    procedure FPCImportDirective; override;
     procedure ConstParameter; override;
     procedure ConstantDeclaration; override;
     procedure ConstantExpression; override;
@@ -217,6 +237,7 @@ type
     procedure Semicolon; override;
     procedure ParameterFormal; override;
     procedure ParameterName; override;
+    procedure RoutineBodyEnd; override;
     procedure PointerSymbol; override;
     procedure PointerType; override;
     procedure ProceduralDirectiveOf; override;
@@ -315,6 +336,7 @@ type
     procedure InitDefinesForCompilerVersion(AVersion: Double);
     property Comments: TObjectList<TCommentNode> read FComments;
     /// Explicit standalone context; the default still requires a complete module.
+    property TrackDeclarations:Boolean read FTrackDeclarations write FTrackDeclarations;
     property FragmentKind: TPasFragmentKind read FFragmentKind write FFragmentKind;
   end;
 
@@ -1133,13 +1155,23 @@ begin
 end;
 
 procedure TPasSyntaxTreeBuilder.ClassMethodHeading;
+var PreviousRoutine:string; ScopeDepth:Integer;
 begin
-  FStack.PushCompoundSyntaxNode(ntMethod);
+  PreviousRoutine:=Lexer.Lexer.CurrentRoutine;
+  ScopeDepth:=0;
+  if Assigned(FDeclarationScopes) then ScopeDepth:=FDeclarationScopes.Count;
+  EnterDeclarationScope(True);
   try
-    inherited;
-    SetCurrentCompoundNodesEndPosition;
+    FStack.PushCompoundSyntaxNode(ntMethod);
+    try
+      inherited;
+      SetCurrentCompoundNodesEndPosition;
+    finally
+      FStack.Pop;
+    end;
   finally
-    FStack.Pop;
+    if Assigned(FDeclarationScopes) and (FDeclarationScopes.Count>ScopeDepth) then LeaveDeclarationScope;
+    Lexer.Lexer.CurrentRoutine:=PreviousRoutine;
   end;
 end;
 
@@ -1171,12 +1203,15 @@ end;
 
 procedure TPasSyntaxTreeBuilder.ClassType;
 begin
-  FStack.Push(ntType).Attribute[anType]:= AttributeValues[atClass];
+  EnterDeclarationScope;
   try
-    inherited;
-  finally
-    MoveMembersToVisibilityNodes(FStack.Pop);
-  end;
+    FStack.Push(ntType).Attribute[anType]:= AttributeValues[atClass];
+    try
+      inherited;
+    finally
+      MoveMembersToVisibilityNodes(FStack.Pop);
+    end;
+  finally LeaveDeclarationScope; end;
 end;
 
 procedure TPasSyntaxTreeBuilder.MoveMembersToVisibilityNodes(TypeNode: TSyntaxNode);
@@ -1204,9 +1239,103 @@ begin
   end;
 end;
 
+procedure TPasSyntaxTreeBuilder.EnterDeclarationScope(Prototype, Routine:Boolean);
+var Scope:TDeclarationScope;
+begin
+  if Assigned(FDeclarationScopes) then
+  begin
+    Scope:=TDeclarationScope.Create;
+    Scope.PreviousRoutine:=Lexer.Lexer.CurrentRoutine;
+    Scope.Prototype:=Prototype;
+    Scope.Routine:=Routine;
+    FDeclarationScopes.Add(Scope);
+  end;
+end;
+
+procedure TPasSyntaxTreeBuilder.LeaveDeclarationScope;
+begin
+  if Assigned(FDeclarationScopes) and (FDeclarationScopes.Count>0) then
+  begin
+    Lexer.Lexer.CurrentRoutine:=FDeclarationScopes.Last.PreviousRoutine;
+    FDeclarationScopes.Delete(FDeclarationScopes.Count-1);
+  end;
+end;
+
+procedure TPasSyntaxTreeBuilder.DeclareLocal(const Name:string; ParentScope:Boolean);
+var I:Integer;
+begin
+  if not Assigned(FDeclarationScopes) or (FDeclarationScopes.Count=0) then Exit;
+  I:=FDeclarationScopes.Count-1;
+  if ParentScope and (I>0) then Dec(I);
+  FDeclarationScopes[I].AddOrSetValue(UpperCase(Name),True);
+end;
+
+function TPasSyntaxTreeBuilder.ResolveLocalDeclaration(Sender:TmwBasePasLex;
+  const Identifier:string; out Declared:Boolean):Boolean;
+var I:Integer;
+begin
+  for I:=FDeclarationScopes.Count-1 downto 0 do
+    if FDeclarationScopes[I].ContainsKey(UpperCase(Identifier)) then
+    begin Declared:=True; Exit(True); end;
+  Result:=Assigned(FExternalResolver) and FExternalResolver(Sender,Identifier,Declared);
+end;
+
+procedure TPasSyntaxTreeBuilder.FPCBitpackedType;
+begin
+  FStack.Push(ntType).Attribute[anKind]:='bitpacked';
+  try inherited; finally FStack.Pop; end;
+end;
+
+procedure TPasSyntaxTreeBuilder.FPCParameterLocation;
+begin
+  FStack.Push(ntExternal).Attribute[anKind]:='parameter-location';
+  try inherited; finally FStack.Pop; end;
+end;
+
+procedure TPasSyntaxTreeBuilder.FPCRoutineDirective;
+begin
+  FStack.Push(ntExternal).Attribute[anKind]:=LowerCase(Lexer.Token);
+  try inherited; finally FStack.Pop; end;
+end;
+
+procedure TPasSyntaxTreeBuilder.FPCOperatorHeading;
+begin
+  FStack.Peek.Attribute[anKind]:='operator';
+  inherited;
+end;
+
+procedure TPasSyntaxTreeBuilder.FPCOperatorName;
+var NameNode:TSyntaxNode;
+begin
+  NameNode:=FStack.Push(ntName);
+  try
+    inherited;
+    NameNode.Attribute[anName]:=ParsedFPCOperatorName;
+  finally FStack.Pop; end;
+  FStack.Peek.SelectionSpan:=NameNode.SelectionSpan;
+  Lexer.Lexer.CurrentRoutine:='';
+end;
+
+procedure TPasSyntaxTreeBuilder.FPCOperatorSymbol;
+var Span:TSourceSpan;
+begin
+  Span:=Lexer.SourceTracker.Current;
+  if Span.IsValid and (TokenID=ptStar) and (Lexer.Lexer.Buffer.Buf[Lexer.Lexer.RunPos]='*') then
+  begin Inc(Span.EndOffset); Inc(Span.EndCharacter); Inc(Span.EndSequence); end;
+  FStack.Peek.SelectionSpan:=Span;
+  inherited;
+end;
+
+procedure TPasSyntaxTreeBuilder.FPCImportDirective;
+begin
+  FStack.Push(ntExternal).Attribute[anKind]:='fpc-import';
+  try inherited; finally FStack.Pop; end;
+end;
+
 procedure TPasSyntaxTreeBuilder.ConstParameter;
 begin
   FStack.Push(ntParameters).Attribute[anKind]:= AttributeValues[atConst];
+  if Lexer.Lexer.FPCSyntax and SameText(Lexer.Token,'constref') then FStack.Peek.Attribute[anKind]:='constref';
   try
     inherited;
   finally
@@ -1327,6 +1456,7 @@ end;
 
 procedure TPasSyntaxTreeBuilder.ConstantName;
 begin
+  DeclareLocal(Lexer.Token);
   //FStack.AddValuedChild(ntName, Lexer.Token);
   FStack.AddChild(ntName).Attribute[anName]:= Lexer.Token;
   inherited;
@@ -1751,13 +1881,23 @@ begin
 end;
 
 procedure TPasSyntaxTreeBuilder.ExportedHeading;
+var PreviousRoutine:string; ScopeDepth:Integer;
 begin
-  FStack.PushCompoundSyntaxNode(ntMethod);
+  PreviousRoutine:=Lexer.Lexer.CurrentRoutine;
+  ScopeDepth:=0;
+  if Assigned(FDeclarationScopes) then ScopeDepth:=FDeclarationScopes.Count;
+  EnterDeclarationScope(True);
   try
-    inherited;
-    SetCurrentCompoundNodesEndPosition;
+    FStack.PushCompoundSyntaxNode(ntMethod);
+    try
+      inherited;
+      SetCurrentCompoundNodesEndPosition;
+    finally
+      FStack.Pop;
+    end;
   finally
-    FStack.Pop;
+    if Assigned(FDeclarationScopes) and (FDeclarationScopes.Count>ScopeDepth) then LeaveDeclarationScope;
+    Lexer.Lexer.CurrentRoutine:=PreviousRoutine;
   end;
 end;
 
@@ -1909,6 +2049,7 @@ end;
 
 procedure TPasSyntaxTreeBuilder.FieldName;
 begin
+  DeclareLocal(Lexer.Token);
   //FStack.AddValuedChild(ntName, Lexer.Token);
   FStack.AddChild(ntname).Attribute[anName]:= Lexer.Token;
   inherited;
@@ -2024,7 +2165,8 @@ end;
 procedure TPasSyntaxTreeBuilder.FunctionProcedureName;   //#221  record method type params explicitly, keep the full name as well.
 var
   ChildNode, NameNode, TypeParam: TSyntaxNode;
-  FullName, Dot, Comma: string;
+  FullName, Dot, Comma, LastName: string;
+  NameParts: Integer;
 begin
   //Temp:= FStack.Peek;
   NameNode:= FStack.Push(ntName);
@@ -2036,9 +2178,11 @@ begin
   //Traverse the name node and reconstruct the full name
   Assert(NameNode.HasChildren);
   Dot:= '';
+  NameParts:=0;
   for ChildNode in NameNode.ChildNodes do begin
     case ChildNode.Typ of
       ntName: begin
+        Inc(NameParts); LastName:=ChildNode.Attribute[anName];
         FullName:= Fullname + Dot + ChildNode.Attribute[anName];
         Dot:= '.';
       end; {ntName}
@@ -2054,6 +2198,8 @@ begin
     end; {case}
   end; {for ChildNode}
   NameNode.Attribute[anName]:= FullName;
+  if NameParts=1 then DeclareLocal(LastName,True);
+  if Lexer.Lexer.FPCSyntax then Lexer.Lexer.CurrentRoutine:=LastName;
   for ChildNode in NameNode.ChildNodes do
     if ChildNode.Typ=ntName then NameNode.SelectionSpan:=ChildNode.SelectionSpan;
   FStack.Peek.SelectionSpan:=NameNode.SelectionSpan;
@@ -2230,15 +2376,18 @@ end;
 
 procedure TPasSyntaxTreeBuilder.InterfaceType;
 begin
-  case TokenID of
-    ptInterface: FStack.Push(ntType).SetAttribute(anType, AttributeValues[atInterface]);
-    ptDispInterface: FStack.Push(ntType).SetAttribute(anType, AttributeValues[atDispInterface]);
-  end; {case}
+  EnterDeclarationScope;
   try
-    inherited;
-  finally
-    FStack.Pop;
-  end;
+    case TokenID of
+      ptInterface: FStack.Push(ntType).SetAttribute(anType, AttributeValues[atInterface]);
+      ptDispInterface: FStack.Push(ntType).SetAttribute(anType, AttributeValues[atDispInterface]);
+    end; {case}
+    try
+      inherited;
+    finally
+      FStack.Pop;
+    end;
+  finally LeaveDeclarationScope; end;
 end;
 
 procedure TPasSyntaxTreeBuilder.IsNotOp;
@@ -2348,8 +2497,15 @@ begin
 end;
 
 procedure TPasSyntaxTreeBuilder.MultiplicativeOperator;
+var Node:TSyntaxNode; Span:TSourceSpan; IsShift:Boolean;
 begin
-  case TokenID of
+  IsShift:=IsFPCShift; Span:=Lexer.SourceTracker.Current;
+  Node:=nil;
+  if IsShift then
+  begin
+    if TokenID=ptLower then Node:=FStack.AddChild(ntShl) else Node:=FStack.AddChild(ntShr);
+  end
+  else case TokenID of
     ptAnd:
       FStack.AddChild(ntAnd);
     ptDiv:
@@ -2369,6 +2525,11 @@ begin
   end;
 
   inherited;
+  if IsShift and Span.IsValid then
+  begin
+    Inc(Span.EndOffset); Inc(Span.EndCharacter); Inc(Span.EndSequence);
+    Node.SetSourceSpans([Span],srToken); Node.SelectionSpan:=Span;
+  end;
 end;
 
 procedure TPasSyntaxTreeBuilder.NamedArgument;
@@ -2437,12 +2598,15 @@ end;
 
 procedure TPasSyntaxTreeBuilder.ObjectType;
 begin
-  FStack.Push(ntType).Attribute[anType]:= AttributeValues[atObject];
+  EnterDeclarationScope;
   try
-    inherited;
-  finally
-    MoveMembersToVisibilityNodes(FStack.Pop);
-  end;
+    FStack.Push(ntType).Attribute[anType]:= AttributeValues[atObject];
+    try
+      inherited;
+    finally
+      MoveMembersToVisibilityNodes(FStack.Pop);
+    end;
+  finally LeaveDeclarationScope; end;
 end;
 
 procedure TPasSyntaxTreeBuilder.ObjectMethodHeading;
@@ -2543,6 +2707,9 @@ procedure TPasSyntaxTreeBuilder.Semicolon;
 begin
   // The end of a standalone statement fragment is its enclosing boundary.
   if (FFragmentKind = pfStatements) and (TokenID = ptNull) then Exit;
+  if Assigned(FDeclarationScopes) and (FDeclarationScopes.Count>0) and
+    FDeclarationScopes.Last.Prototype and (FStack.Count>0) and (FStack.Peek.Typ=ntMethod) then
+    LeaveDeclarationScope;
   inherited;
 end;
 
@@ -2567,6 +2734,7 @@ end;
 
 procedure TPasSyntaxTreeBuilder.ParameterName;
 begin
+  DeclareLocal(Lexer.Token);
   //FStack.AddValuedChild(ntName, Lexer.Token);
   FStack.AddChild(ntname).Attribute[anName]:= Lexer.Token;
   inherited;
@@ -2620,14 +2788,33 @@ begin
 end;
 
 procedure TPasSyntaxTreeBuilder.ProcedureDeclarationSection;
+var PreviousRoutine:string; ScopeDepth:Integer;
 begin
-  FStack.PushCompoundSyntaxNode(ntMethod);
+  ScopeDepth:=0;
+  if Assigned(FDeclarationScopes) then ScopeDepth:=FDeclarationScopes.Count;
+  EnterDeclarationScope(False,True);
   try
-    inherited;
-    SetCurrentCompoundNodesEndPosition;
+    PreviousRoutine:=Lexer.Lexer.CurrentRoutine;
+    FStack.PushCompoundSyntaxNode(ntMethod);
+    try
+      inherited;
+      SetCurrentCompoundNodesEndPosition;
+    finally
+      FStack.Pop;
+      Lexer.Lexer.CurrentRoutine:=PreviousRoutine;
+    end;
   finally
-    FStack.Pop;
+    if Assigned(FDeclarationScopes) and (FDeclarationScopes.Count>ScopeDepth) then LeaveDeclarationScope;
   end;
+end;
+
+procedure TPasSyntaxTreeBuilder.RoutineBodyEnd;
+begin
+  // The final semicolon advances the lexer into the enclosing scope, where
+  // conditional directives must no longer see this routine's parameters/locals.
+  if Assigned(FDeclarationScopes) and (FDeclarationScopes.Count>0) and
+    FDeclarationScopes.Last.Routine then LeaveDeclarationScope;
+  inherited;
 end;
 
 procedure TPasSyntaxTreeBuilder.ProcedureHeading;
@@ -2644,6 +2831,7 @@ end;
 
 procedure TPasSyntaxTreeBuilder.ProgramFile;
 begin
+  if Lexer.Lexer.FPCSyntax then Lexer.Lexer.CurrentRoutine:='$main';
   //Assert(FStack.Peek.ParentNode = nil);
   FStack.Peek.Typ := ntProgram;
   AssignLexerPositionToNode(Lexer, FStack.Peek);
@@ -2698,14 +2886,17 @@ end;
 procedure TPasSyntaxTreeBuilder.RecordType;
 var SavedClassPrefix:Boolean;
 begin
-  SavedClassPrefix := FClassPrefix;
-  FClassPrefix := False;
+  EnterDeclarationScope;
   try
-    inherited RecordType;
-    MoveMembersToVisibilityNodes(FStack.Peek);
-  finally
-    FClassPrefix := SavedClassPrefix;
-  end;
+    SavedClassPrefix := FClassPrefix;
+    FClassPrefix := False;
+    try
+      inherited RecordType;
+      MoveMembersToVisibilityNodes(FStack.Peek);
+    finally
+      FClassPrefix := SavedClassPrefix;
+    end;
+  finally LeaveDeclarationScope; end;
 end;
 
 procedure TPasSyntaxTreeBuilder.RelativeOperator;
@@ -2883,6 +3074,12 @@ var Complete: Boolean; Spans: TSourceSpans;
 begin
   if (FFragmentKind <> pfNone) and (ParseMode <> pmFull) then
     raise EArgumentException.Create('Fragment parsing requires full parse mode');
+  if FTrackDeclarations then
+  begin
+    FDeclarationScopes:=TDeclarationScopes.Create(True);
+    EnterDeclarationScope; FExternalResolver:=Lexer.Lexer.OnResolveDeclaration;
+    Lexer.Lexer.OnResolveDeclaration:=ResolveLocalDeclaration;
+  end;
   try
     Complete := False;
     Lexer.SourceTracker.Reset;
@@ -2902,12 +3099,12 @@ begin
         Complete := True;
       finally
         FinalizeSourceRanges(Result);
-        if not Complete then MarkPartialSourceRanges(Result);
+        if not Complete or Lexer.Lexer.UsedExpansion then MarkPartialSourceRanges(Result);
         Lexer.SourceTracker.Finish;
         Spans := Lexer.SourceTracker.Ranges(0);
         if (Length(Spans)>0) and (Spans[0].SourceId=1) then
         begin Spans[0].StartOffset:=0; Spans[0].StartLine:=0; Spans[0].StartCharacter:=0; end;
-        if Complete and (ParseMode=pmFull) then Result.SetSourceSpans(Spans,srExact)
+        if Complete and (ParseMode=pmFull) and not Lexer.Lexer.UsedExpansion then Result.SetSourceSpans(Spans,srExact)
         else Result.SetSourceSpans(Spans,srPartial);
         FStack.Clear;
       end;
@@ -2934,6 +3131,11 @@ begin
   finally
     Lexer.StringPool.Release;
     Lexer.SourceTracker.Release;
+    if FTrackDeclarations then
+    begin
+      Lexer.Lexer.OnResolveDeclaration:=FExternalResolver;
+      FreeAndNil(FDeclarationScopes); FExternalResolver:=nil;
+    end;
   end;
 end;
 
@@ -3235,8 +3437,12 @@ end;
 
 procedure TPasSyntaxTreeBuilder.TypeDeclaration;
 begin
-  FStack.PushCompoundSyntaxNode(ntTypeDecl).Attribute[anName]:= Lexer.Token;
+  FStack.PushCompoundSyntaxNode(ntTypeDecl);
   try
+    if IsFPCPrefix('generic',ptIdentifier) then
+    begin NextToken; FStack.Peek.SelectionSpan:=Lexer.SourceTracker.Current; end;
+    FStack.Peek.Attribute[anName]:=Lexer.Token;
+    DeclareLocal(Lexer.Token);
     inherited;
     SetCurrentCompoundNodesEndPosition;
   finally
@@ -3252,6 +3458,8 @@ var
 begin
   TypeNode := FStack.Push(ntType);
   try
+    if IsFPCPrefix('specialize',ptIdentifier) then
+    begin NextToken; TypeNode.SelectionSpan:=Lexer.SourceTracker.Current; end;
     inherited;
 
     InnerTypeName := '';
@@ -3517,6 +3725,7 @@ end;
 
 procedure TPasSyntaxTreeBuilder.VarName;
 begin
+  DeclareLocal(Lexer.Token);
   //FStack.AddValuedChild(ntName, Lexer.Token);
   FStack.AddChild(ntName).Attribute[anName]:= Lexer.Token; //#222
   inherited;

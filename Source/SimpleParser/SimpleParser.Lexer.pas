@@ -75,6 +75,9 @@ type
     Name: string;
     Value: Int64;
   end;
+  TTextMacro = record
+    Name, Value: string;
+  end;
   TmwBasePasLex = class;
   TDirectiveEvent = procedure(Sender: TmwBasePasLex) of object;
   TSourceBoundaryKind = (sbInclude, sbEnter, sbLeave, sbResume);
@@ -103,11 +106,19 @@ type
     LinePos: Integer;
     FileName: string;
     SourceId, PhysicalLength: Integer;
+    IsExpansion: Boolean;
+    ExpansionName: string;
+    ExpansionLine, ExpansionColumn: Integer;
     Next: PBufferRec;
   end;
 
   TmwBasePasLex = class(TObject)
   private
+    FTextMacros, FIncludeValues: TArray<TTextMacro>;
+    FFPCSyntax, FMacrosEnabled, FUsedExpansion, FNestedComments: Boolean;
+    FStrictConditionalBoolean: Boolean;
+    FSourceMode, FCurrentRoutine: string;
+    FExpandedCharacters: Integer;
     FCommentState: TCommentState;
     FConditionalValues: TArray<TConditionalInteger>;
     // 0 unknown, 1 disabled, 2 enabled, 3 not a Boolean option (both IFOPT signs false).
@@ -298,6 +309,7 @@ type
     function GetTokenLen: Integer; inline;
     function GetCompilerDirective: string;
     function GetDirectiveKind: TptTokenKind;
+    function GetRawDirectiveParam: string;
     function GetDirectiveParam: string;
     function GetStringContent: string;
     function GetIsJunk: Boolean;
@@ -322,6 +334,13 @@ type
     function IsIdentifiers(AChar: Char): Boolean; inline;
     function HashValue(AChar: Char): Integer; inline;
     function EvaluateComparison(AValue1: Extended; const AOper: String; AValue2: Extended): Boolean;
+    procedure ScanNestedComment(AnsiStyle:Boolean);
+    procedure PushExpansion(const Text, Name: string);
+    procedure DefineScalar(const Text:string);
+    procedure DefineText(const Text: string);
+    procedure SetSourceMode(const Value: string);
+    procedure SetFPCSyntax(Value:Boolean);
+    function TryIncludeValue(const Name: string; out Value: string): Boolean;
     procedure ApplySwitchDirective(const Text: string);
     function EvaluateIfOpt(const Text: string): Boolean;
     procedure SetTargetCompilerVersion(Value: Double);
@@ -357,6 +376,7 @@ type
     procedure RemoveDefine(const ADefine: string);
     function IsDefined(const ADefine: string): Boolean;
     function IsDeclared(const ADefine: string): Boolean;
+    procedure SetIncludeValues(const Values: TArray<string>);
     procedure SetConditionalValues(const Values: TArray<string>);
     procedure SetCompilerSwitches(const Switches: TArray<string>);
     procedure ClearDefines;
@@ -411,6 +431,10 @@ type
     property AsmCode: Boolean read FAsmCode write FAsmCode;
     property DirectiveParamOrigin: PChar read FDirectiveParamOrigin;
     property UseDefines: Boolean read FUseDefines write FUseDefines;
+    property FPCSyntax: Boolean read FFPCSyntax write SetFPCSyntax;
+    property SourceMode: string read FSourceMode write SetSourceMode;
+    property CurrentRoutine: string read FCurrentRoutine write FCurrentRoutine;
+    property UsedExpansion: Boolean read FUsedExpansion;
     property ScopedEnums: Boolean read FScopedEnums;
     property IncludeHandler: IIncludeHandler read FIncludeHandler write FIncludeHandler;
     property FileName: string read GetFileName write SetFileName;
@@ -477,6 +501,194 @@ begin
     Dispose(Frame);
   end;
   FDefineStack := 0;
+end;
+
+procedure TmwBasePasLex.ScanNestedComment(AnsiStyle:Boolean);
+var Stack: array[0..1023] of Char; Depth,BeginRun,CloseLength:Integer; Text:string;
+begin
+  Depth:=1; CloseLength:=1;
+  if AnsiStyle then begin Stack[0]:='('; Inc(FBuffer.Run,2); FTokenID:=ptAnsiComment; end
+  else begin Stack[0]:='{'; Inc(FBuffer.Run); FTokenID:=ptBorComment; end;
+  BeginRun:=FBuffer.Run;
+  while Depth>0 do
+    case FBuffer.Buf[FBuffer.Run] of
+      #0: raise EConditionalExpressionError.Create('Unterminated nested comment');
+      '{','(':
+        begin
+          // FPC nests matching delimiters only; the other style is plain text.
+          if ((Stack[0]='{') and (FBuffer.Buf[FBuffer.Run]='{')) or
+            ((Stack[0]='(') and (FBuffer.Buf[FBuffer.Run]='(') and (FBuffer.Buf[FBuffer.Run+1]='*')) then
+          begin
+            if Depth=Length(Stack) then raise EConditionalExpressionError.Create('Comment nesting limit exceeded');
+            Stack[Depth]:=FBuffer.Buf[FBuffer.Run]; Inc(Depth);
+            if FBuffer.Buf[FBuffer.Run]='(' then Inc(FBuffer.Run);
+          end;
+          Inc(FBuffer.Run);
+        end;
+      '}':
+        begin
+          if Stack[Depth-1]='{' then begin Dec(Depth); CloseLength:=1; end;
+          Inc(FBuffer.Run);
+        end;
+      '*':
+        begin
+          if (Stack[Depth-1]='(') and (FBuffer.Buf[FBuffer.Run+1]=')') then
+          begin Dec(Depth); Inc(FBuffer.Run); CloseLength:=2; end;
+          Inc(FBuffer.Run);
+        end;
+      #10,#13:
+        begin
+          if (FBuffer.Buf[FBuffer.Run]=#13) and (FBuffer.Buf[FBuffer.Run+1]=#10) then Inc(FBuffer.Run);
+          Inc(FBuffer.Run); Inc(FBuffer.LineNumber); Inc(FLineSeq); FBuffer.LinePos:=FBuffer.Run;
+        end;
+    else Inc(FBuffer.Run);
+    end;
+  FCommentState:=csNo;
+  if Assigned(FOnComment) then
+  begin SetString(Text,FBuffer.Buf+BeginRun,FBuffer.Run-BeginRun-CloseLength); DoOnComment(Text); end;
+end;
+
+procedure TmwBasePasLex.SetFPCSyntax(Value:Boolean);
+begin
+  FFPCSyntax:=Value;
+  SetSourceMode(FSourceMode);
+end;
+
+procedure TmwBasePasLex.SetSourceMode(const Value: string);
+var Mode:string;
+begin
+  Mode:=LowerCase(Trim(Value));
+  if (Mode<>'fpc') and (Mode<>'objfpc') and (Mode<>'delphi') and
+    (Mode<>'delphiunicode') and (Mode<>'tp') and (Mode<>'iso') and
+    (Mode<>'extendedpascal') and (Mode<>'macpas') then
+    raise EArgumentException.Create('Unsupported Pascal source mode');
+  FSourceMode:=Mode;
+  FNestedComments:=FFPCSyntax and ((Mode='fpc') or (Mode='objfpc'));
+end;
+
+procedure TmwBasePasLex.SetIncludeValues(const Values: TArray<string>);
+var Value: string; I,N,J: Integer;
+begin
+  FIncludeValues:=nil;
+  for Value in Values do
+  begin
+    I:=Pos('=',Value);
+    if I<2 then raise EArgumentException.Create('Include values require NAME=text');
+    for J:=1 to I-1 do
+      if not CharInSet(Value[J],['A'..'Z','a'..'z','_','0'..'9']) or
+        ((J=1) and CharInSet(Value[J],['0'..'9'])) then
+        raise EArgumentException.Create('Invalid compiler include value name');
+    if SameText(Copy(Value,1,I-1),'FILE') or SameText(Copy(Value,1,I-1),'LINE') or
+      SameText(Copy(Value,1,I-1),'CURRENTROUTINE') then
+      raise EArgumentException.Create('Cannot override a source-derived include value');
+    N:=Length(FIncludeValues); SetLength(FIncludeValues,N+1);
+    FIncludeValues[N].Name:=UpperCase(Copy(Value,1,I-1));
+    FIncludeValues[N].Value:=Copy(Value,I+1,MaxInt);
+    for J:=0 to N-1 do
+      if FIncludeValues[J].Name=FIncludeValues[N].Name then
+        raise EArgumentException.Create('Duplicate compiler include value');
+  end;
+end;
+
+function TmwBasePasLex.TryIncludeValue(const Name: string; out Value: string): Boolean;
+var I: Integer; Physical: PBufferRec;
+begin
+  Result:=True; Physical:=FBuffer;
+  while Physical.IsExpansion and Assigned(Physical.Next) do Physical:=Physical.Next;
+  if SameText(Name,'FILE') then Value:=Physical.FileName
+  else if SameText(Name,'LINE') then Value:=IntToStr(Physical.LineNumber+1)
+  else if SameText(Name,'CURRENTROUTINE') and (FCurrentRoutine<>'') then Value:=FCurrentRoutine
+  else
+  begin
+    for I:=0 to High(FIncludeValues) do
+      if SameText(FIncludeValues[I].Name,Name) then begin Value:=FIncludeValues[I].Value; Exit; end;
+    Result:=False;
+  end;
+end;
+
+procedure TmwBasePasLex.DefineScalar(const Text:string);
+var Name,Value:string; I,N,J:Integer; Number:Int64;
+begin
+  I:=Pos(':=',Text);
+  if I<2 then raise EConditionalExpressionError.Create('SETC requires NAME := value');
+  Name:=UpperCase(Trim(Copy(Text,1,I-1))); Value:=Trim(Copy(Text,I+2,MaxInt));
+  if Name='' then raise EConditionalExpressionError.Create('Empty SETC identifier');
+  for J:=1 to Length(Name) do
+    if not CharInSet(Name[J],['A'..'Z','_','0'..'9']) or
+      ((J=1) and CharInSet(Name[J],['0'..'9'])) then
+      raise EConditionalExpressionError.Create('Invalid SETC identifier');
+  if (Name='TRUE') or (Name='FALSE') or (Name='COMPILERVERSION') or
+    (Name='RTLVERSION') or (Name='DEFINED') or (Name='DECLARED') or (Name='SIZEOF') or
+    (Name='NOT') or (Name='AND') or (Name='OR') or (Name='XOR') then
+    raise EConditionalExpressionError.Create('SETC shadows a built-in: '+Name);
+  if not TryStrToInt64(Value,Number) then
+  begin
+    N:=-1;
+    for J:=0 to High(FConditionalValues) do
+      if SameText(FConditionalValues[J].Name,Value) then begin N:=J; Break; end;
+    if N>=0 then Number:=FConditionalValues[N].Value
+    else
+    begin
+      // Do not silently coerce unsupported SETC integer expressions to truth.
+      FStrictConditionalBoolean:=True;
+      try
+        if EvaluateConditionalExpression(Value) then Number:=1 else Number:=0;
+      finally FStrictConditionalBoolean:=False; end;
+    end;
+  end;
+  for I:=0 to High(FConditionalValues) do
+    if FConditionalValues[I].Name=Name then begin FConditionalValues[I].Value:=Number; Exit; end;
+  N:=Length(FConditionalValues); SetLength(FConditionalValues,N+1);
+  FConditionalValues[N].Name:=Name; FConditionalValues[N].Value:=Number;
+end;
+
+procedure TmwBasePasLex.DefineText(const Text: string);
+var I,J,N: Integer; Name,Value: string;
+begin
+  I:=Pos(':=',Text);
+  if not FFPCSyntax or (I=0) then begin AddDefine(Text); Exit; end;
+  Name:=Trim(Copy(Text,1,I-1)); Value:=Copy(Text,I+2,MaxInt);
+  if Name='' then raise EConditionalExpressionError.Create('Empty replacement macro name');
+  for J:=1 to Length(Name) do
+    if not (CharInSet(Name[J],['A'..'Z','a'..'z','_','0'..'9'])) or
+       ((J=1) and CharInSet(Name[J],['0'..'9'])) then
+      raise EConditionalExpressionError.Create('Only object-like replacement macros are supported');
+  AddDefine(Name);
+  for J:=0 to High(FTextMacros) do
+    if SameText(FTextMacros[J].Name,Name) then begin FTextMacros[J].Value:=Value; Exit; end;
+  N:=Length(FTextMacros); SetLength(FTextMacros,N+1);
+  FTextMacros[N].Name:=Name; FTextMacros[N].Value:=Value;
+end;
+
+procedure TmwBasePasLex.PushExpansion(const Text, Name: string);
+var Parent,NewBuffer: PBufferRec; Depth,Line,Column: Integer; Content:string;
+begin
+  Parent:=FBuffer; Depth:=0;
+  while Assigned(Parent) do
+  begin
+    Inc(Depth);
+    if (Depth>64) or (Parent.IsExpansion and SameText(Parent.ExpansionName,Name)) then
+      raise EIncludeError.Create('Recursive or excessively nested macro expansion');
+    Parent:=Parent.Next;
+  end;
+  if Pos(#0,Text)>0 then raise EIncludeError.Create('NUL in macro replacement');
+  if Length(Text)>1048576 then raise EIncludeError.Create('Macro definition size limit exceeded');
+  Inc(FExpandedCharacters,Length(Text));
+  if FExpandedCharacters>8388608 then
+    raise EIncludeError.Create('Macro expansion size limit exceeded');
+  FUsedExpansion:=True;
+  Line:=PosXY.Y; Column:=PosXY.X;
+  if Assigned(FOnSourceBoundary) then FOnSourceBoundary(Self,sbInclude);
+  if Text='' then begin Next; Exit; end;
+  Content:=Text+#13#10;
+  New(NewBuffer); NewBuffer.IsExpansion:=True; NewBuffer.ExpansionName:=Name;
+  NewBuffer.ExpansionLine:=Line; NewBuffer.ExpansionColumn:=Column;
+  NewBuffer.SourceId:=-1; NewBuffer.PhysicalLength:=Length(Text);
+  NewBuffer.SharedBuffer:=False; NewBuffer.Next:=FBuffer;
+  NewBuffer.LineNumber:=0; NewBuffer.LinePos:=0; NewBuffer.Run:=0;
+  NewBuffer.FileName:=FBuffer.FileName;
+  GetMem(NewBuffer.Buf,(Length(Content)+1)*SizeOf(Char)); StrPCopy(NewBuffer.Buf,Content);
+  FBuffer:=NewBuffer; Next;
 end;
 
 procedure TmwBasePasLex.SetConditionalValues(const Values: TArray<string>);
@@ -585,6 +797,7 @@ procedure TmwBasePasLex.ClearDefines;
 begin
   ResetConditionalStack;
   FDefines := nil;
+  FTextMacros:=nil; FMacrosEnabled:=False;
 end;
 
 procedure TmwBasePasLex.CloneDefinesFrom(ALexer: TmwBasePasLex);
@@ -593,6 +806,12 @@ var
 begin
   ClearDefines;
   FDefines := Copy(ALexer.FDefines);
+  FTextMacros:=Copy(ALexer.FTextMacros); FIncludeValues:=Copy(ALexer.FIncludeValues);
+  FFPCSyntax:=ALexer.FFPCSyntax; FMacrosEnabled:=ALexer.FMacrosEnabled;
+  FNestedComments:=ALexer.FNestedComments;
+  FSourceMode:=ALexer.FSourceMode; FCurrentRoutine:=ALexer.FCurrentRoutine;
+  FUsedExpansion:=ALexer.FUsedExpansion; FExpandedCharacters:=ALexer.FExpandedCharacters;
+  FStrictConditionalBoolean:=ALexer.FStrictConditionalBoolean;
   FConditionalValues := Copy(ALexer.FConditionalValues);
   FCompilerSwitches := ALexer.FCompilerSwitches;
   FSwitchStack := Copy(ALexer.FSwitchStack);
@@ -629,6 +848,8 @@ begin
   Result.LineSeq := FLineSeq;
   Result.Y := FTokenLine + 1;
   Result.X := FTokenPos - FTokenLinePos + 1;
+  if FBuffer.IsExpansion then
+  begin Result.Y:=FBuffer.ExpansionLine; Result.X:=FBuffer.ExpansionColumn; end;
 end;
 
 function TmwBasePasLex.GetRunPos: Integer;
@@ -795,7 +1016,7 @@ end;
 function TmwBasePasLex.Func20: TptTokenKind;
 begin
   Result := ptIdentifier;
-  if KeyComp('As') then Result := ptAs;
+  if KeyComp('As') and not (FFPCSyntax and ((FSourceMode='fpc') or (FSourceMode='tp') or (FSourceMode='iso') or (FSourceMode='extendedpascal'))) then Result := ptAs;
 end;
 
 function TmwBasePasLex.Func21: TptTokenKind;
@@ -1036,7 +1257,7 @@ begin
     'R', 'r': if KeyComp('Record') then Result := ptRecord;
     'I', 'i': if KeyComp('Inline') then
               begin
-                Result := ptInline;
+                if not (FFPCSyntax and ((FSourceMode='fpc') or (FSourceMode='tp') or (FSourceMode='iso') or (FSourceMode='extendedpascal'))) then Result := ptInline;
                 FExID := ptInline;
               end;
   end;
@@ -1478,6 +1699,7 @@ end;
 constructor TmwBasePasLex.Create;
 begin
   inherited Create;
+  FSourceMode:='delphi';
   FTargetCompilerVersion := CompilerVersion;
   FTargetRTLVersion := RTLVersion;
   InitIdent;
@@ -1549,6 +1771,7 @@ begin
 
   GetMem(FBuffer.Buf, BufferSize);
   StrPCopy(FBuffer.Buf, NewValue);
+  FUsedExpansion:=False; FExpandedCharacters:=0; FCurrentRoutine:='';
   FNextSourceId := 1;
   FBuffer.SourceId := 1;
   FBuffer.PhysicalLength := Length(NewValue);
@@ -1722,6 +1945,8 @@ var
   BeginRun: Integer;
   CommentText: string;
 begin
+  if FFPCSyntax and FNestedComments and (FBuffer.Buf[FBuffer.Run+1]<>'$') then
+  begin ScanNestedComment(False); Exit; end;
   case FBuffer.Buf[FBuffer.Run + 1] of
     '$': FTokenID := GetDirectiveKind;
   else
@@ -1772,6 +1997,7 @@ begin
 end;
 
 procedure TmwBasePasLex.ProcessDirective;
+var Text,Name,Param:string; Split:Integer;
 begin
   // Both {$...} and (*$...*) have identical conditional semantics.
   if ((FBuffer.Buf[FTokenPos] = '{') and
@@ -1782,6 +2008,19 @@ begin
        (FBuffer.Buf[FBuffer.Run - 1] <> ')'))) then
     raise EConditionalExpressionError.Create('Unterminated compiler directive');
 
+  if FFPCSyntax and FUseDefines and (FDefineStack=0) and (FTokenID=ptCompDirect) then
+  begin
+    Text:=Trim(Copy(GetCompilerDirective,2,MaxInt));
+    Split:=1;
+    while (Split<=Length(Text)) and not CharInSet(Text[Split],[#9,#10,#13,' ']) do Inc(Split);
+    if Split>Length(Text) then Split:=0;
+    Name:=Text; Param:='';
+    if Split>0 then begin Name:=Copy(Text,1,Split-1); Param:=Trim(Copy(Text,Split+1,MaxInt)); end;
+    if Name='MACRO' then FMacrosEnabled:=SameText(Param,'ON')
+    else if Name='MODE' then SetSourceMode(Param)
+    else if Name='NESTEDCOMMENTS' then FNestedComments:=SameText(Param,'ON')
+    else if (Name='SETC') and (FSourceMode='macpas') then DefineScalar(Param);
+  end;
   case FTokenID of
     ptCompDirect:
       begin
@@ -1792,7 +2031,7 @@ begin
     ptDefineDirect:
       begin
         if FUseDefines and (FDefineStack = 0) then
-          AddDefine(DirectiveParam);
+          if FFPCSyntax then DefineText(GetRawDirectiveParam) else AddDefine(DirectiveParam);
         if Assigned(FOnDefineDirect) then
           FOnDefineDirect(Self);
       end;
@@ -2012,8 +2251,10 @@ var
     Result.RealValue := 0;
   end;
 
-  procedure RequireBoolean(const AValue: TExpressionValue);
+  procedure RequireBoolean(var AValue: TExpressionValue);
   begin
+    if FFPCSyntax and not FStrictConditionalBoolean and (AValue.Kind=vkInteger) then
+    begin AValue.BooleanValue:=AValue.IntegerValue<>0; AValue.Kind:=vkBoolean; end;
     if AValue.Kind <> vkBoolean then
       Fail('Expected a Boolean operand');
   end;
@@ -2080,7 +2321,7 @@ var
   function ParseFactor(Evaluate: Boolean): TExpressionValue;
   var
     Name, Identifier: string;
-    Negative, DeclaredValue, FoundValue: Boolean;
+    Negative, DeclaredValue, FoundValue, Parenthesized: Boolean;
     ValueIndex: Integer;
   begin
     Inc(Depth);
@@ -2137,13 +2378,17 @@ var
             end
             else if (Name = 'DEFINED') or (Name = 'DECLARED') then
             begin
-              if TokenKind <> etOpen then Fail('Expected "(" after ' + Name);
-              NextToken;
+              Parenthesized:=TokenKind=etOpen;
+              if Parenthesized then NextToken
+              else if not FFPCSyntax then Fail('Expected "(" after '+Name);
               if TokenKind <> etIdentifier then Fail('Expected an identifier');
               Identifier := TokenText;
               NextToken;
-              if TokenKind <> etClose then Fail('Expected ")" after identifier');
-              NextToken;
+              if Parenthesized then
+              begin
+                if TokenKind <> etClose then Fail('Expected ")" after identifier');
+                NextToken;
+              end;
               if Evaluate then
                 if Name = 'DEFINED' then
                   Result := BooleanValue(IsDefined(Identifier))
@@ -2390,8 +2635,16 @@ begin
 end;
 
 procedure TmwBasePasLex.IdentProc;
+var I: Integer; Name: string;
 begin
   FTokenID := IdentKind;
+  if FFPCSyntax and FMacrosEnabled and FUseDefines and (FDefineStack=0) then
+  begin
+    Name:=Token;
+    for I:=0 to High(FTextMacros) do
+      if SameText(FTextMacros[I].Name,Name) then
+      begin PushExpansion(FTextMacros[I].Value,Name); Exit; end;
+  end;
 end;
 
 procedure TmwBasePasLex.IntegerProc;
@@ -2610,6 +2863,12 @@ procedure TmwBasePasLex.RemoveDefine(const ADefine: string);
 var
   i: Integer;
 begin
+  for i:=High(FTextMacros) downto 0 do
+    if SameText(FTextMacros[i].Name,ADefine) then
+    begin
+      FTextMacros[i]:=FTextMacros[High(FTextMacros)];
+      SetLength(FTextMacros,Length(FTextMacros)-1);
+    end;
   for i := High(FDefines) downto 0 do
     if SameText(FDefines[i], ADefine) then
       Delete(FDefines, i);
@@ -2680,6 +2939,9 @@ var
   BeginRun: Integer;
   CommentText: string;
 begin
+  if FFPCSyntax and FNestedComments and (FBuffer.Buf[FBuffer.Run+1]='*') and
+    (FBuffer.Buf[FBuffer.Run+2]<>'$') then
+  begin ScanNestedComment(True); Exit; end;
   BeginRun := FBuffer.Run + 2;
   Inc(FBuffer.Run);
   case FBuffer.Buf[FBuffer.Run] of
@@ -3145,11 +3407,18 @@ begin
         Result := ptCompDirect;
   else Result := ptCompDirect;
   end;
+  if FFPCSyntax and (FSourceMode='macpas') then
+  begin
+    if KeyComp('IFC') then Result:=ptIfDirect
+    else if KeyComp('ELIFC') then Result:=ptElseIfDirect
+    else if KeyComp('ELSEC') then Result:=ptElseDirect
+    else if KeyComp('ENDC') then Result:=ptEndIfDirect;
+  end;
   FTokenPos := TempPos;
   Dec(FBuffer.Run);
 end;
 
-function TmwBasePasLex.GetDirectiveParam: string;
+function TmwBasePasLex.GetRawDirectiveParam: string;
 var
   EndPos: Integer;
   ParamLen: Integer;
@@ -3186,7 +3455,11 @@ begin
     raise EConditionalExpressionError.Create('Malformed compiler directive');
   ParamLen := EndPos - TempRun;
   SetString(Result, (FBuffer.Buf + TempRun), ParamLen);
-  Result := UpperCase(Result);
+end;
+
+function TmwBasePasLex.GetDirectiveParam: string;
+begin
+  Result:=UpperCase(GetRawDirectiveParam);
 end;
 
 procedure TmwBasePasLex.SetFileName(const Value: string);
@@ -3232,6 +3505,12 @@ var
 begin
   IncludeDirective := Token;
   IncludeName := GetIncludeFileNameFromToken(IncludeDirective);
+  if FFPCSyntax and (Length(IncludeName)>2) and (IncludeName[1]='%') and (IncludeName[Length(IncludeName)]='%') then
+  begin
+    if not TryIncludeValue(Copy(IncludeName,2,Length(IncludeName)-2),Content) then
+      raise EIncludeError.Create('Missing compiler include value: '+IncludeName);
+    PushExpansion(QuotedStr(Content),'%'+IncludeName); Exit;
+  end;
   // Guards may legitimately re-enter a file before skipping its body. Bound the
   // active stack instead of rejecting repeated names or keeping a global set.
   // This also protects recovery mode, where conditional guards are disabled.
@@ -3259,6 +3538,7 @@ begin
     end;
     New(NewBuffer);
     Inc(FNextSourceId);
+    NewBuffer.IsExpansion:=False;
     NewBuffer.SourceId := FNextSourceId;
     NewBuffer.PhysicalLength := Length(Content);
     Content := Content + #13#10;

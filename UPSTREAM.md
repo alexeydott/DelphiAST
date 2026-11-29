@@ -1,4 +1,17 @@
-﻿# Upstream compatibility and attribution
+# Upstream compatibility and attribution
+
+## Integrated local language/context extensions
+
+The implemented [FPC source features](LANGUAGE-FEATURES.md) are local adaptations:
+virtual-buffer object macros, explicit include values, source modes, generic and
+low-level declarations, symbolic operators and MacPas conditionals. Existing AST
+kinds and physical range serialization are reused. Generated names have no
+invented source selection; affected ranges are partial. Per-run declaration
+presence scopes supplement the caller resolver with explicit cleanup and unknown
+name diagnostics. Finalization-only units are repaired in the default grammar.
+These integrations do not imply complete FPC compiler semantics or discovery of
+unavailable generated dependencies.
+
 
 This fork follows [RomanYankovsky/DelphiAST](https://github.com/RomanYankovsky/DelphiAST).
 The initial integration starts at upstream `38402535ad6018b981f08920836aac99b554cb86`

@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-11-29 — FPC source features
+
+### Added
+
+- Opt-in FPC modes, bounded object macros and explicit compiler include values;
+  physical UTF-16 provenance survives expansion, cloning and serialization.
+- Generic/specialized and bitpacked types, constref, symbolic operators, legacy
+  imports, routine/ABI qualifiers, variable sections and segmented memory forms.
+- Nested comments, shift expressions, enum values, assembler clobber lists and
+  MacPas conditional/scalar directives.
+- Per-run declaration-presence scopes with caller-resolver fallback and cleanup
+  across prototype/forward/external/local scopes, failure and builder reuse.
+- Anonymous focused repeat: 41 of 65 inputs yield 41,403 AST records (29 full,
+  12 interface recoveries); 24 explicit fallbacks remain. All 65 isolated indexes
+  and 118 searches pass, plus 201 headless checks on three compiler hosts.
+
+### Fixed
+
+- Preserve macro replacement case/literals without rewriting source or fabricating
+  physical name selections; bound recursion and expansion size.
+- Restore enclosing routine state and use unqualified compiler routine names.
+- Retain implementation extraction in finalization-only Delphi units.
+
 ## 2026-11-29
 
 ### Added

@@ -201,6 +201,8 @@ type
   TmwSimplePasPar = class(TObject)
   private
     FOnMessage: TMessageEvent;
+    FParsedFPCOperatorName:string;
+    FLastImportExternal:Boolean;
     FLexer: TmwPasLex;
     FParseMode: TParseMode;
     FLastNoJunkPos: Integer;
@@ -219,6 +221,7 @@ type
     function GetOnComment: TCommentEvent; inline;
     procedure SetOnComment(const Value: TCommentEvent); inline;
   protected
+    property ParsedFPCOperatorName:string read FParsedFPCOperatorName;
     function CreateLexer: TmwPasLex; virtual;
     procedure Expected(Sym: TptTokenKind); virtual;
     procedure ExpectedEx(Sym: TptTokenKind); overload; virtual;
@@ -379,6 +382,7 @@ type
     procedure FunctionMethodDeclaration; virtual;
     procedure FunctionMethodName; virtual;
     procedure FunctionProcedureBlock; virtual;
+    procedure RoutineBodyEnd; virtual;
     procedure FunctionProcedureName; virtual;
     procedure GotoStatement; virtual;
     procedure Identifier; virtual;
@@ -417,6 +421,18 @@ type
     procedure MainUsesClause; virtual;
     procedure MethodKind; virtual;
     procedure MultiplicativeOperator; virtual;
+    function IsFPCGenericRoutine:Boolean;
+    function IsFPCPrefix(const Name:string; NextKind:TptTokenKind):Boolean;
+    function IsFPCRoutineDirective:Boolean;
+    function IsFPCShift:Boolean;
+    procedure FPCBitpackedType; virtual;
+    procedure FPCParameterLocation; virtual;
+    procedure FPCRoutineDirective; virtual;
+    procedure FPCOperatorHeading; virtual;
+    procedure FPCOperatorName; virtual;
+    procedure FPCOperatorSymbol; virtual;
+    procedure FPCImportDirective; virtual;
+    procedure FPCVariableModifiers; virtual;
     procedure FormalParameterType; virtual;
     procedure NotInOp; virtual;
     procedure NameSpecifier; virtual;
@@ -1209,6 +1225,11 @@ begin
             FinalizationSection;
           Expected(ptEnd);
         end;
+      ptFinalization:
+        begin
+          FinalizationSection;
+          Expected(ptEnd);
+        end;
       ptBegin:
         begin
           CompoundStatement;
@@ -1322,6 +1343,7 @@ end;
 
 procedure TmwSimplePasPar.DeclarationSection;
 begin
+  if (Lexer.FPCSyntax and (ExID=ptOperator)) or IsFPCGenericRoutine then begin ProcedureDeclarationSection; Exit; end;
   case TokenID of
     ptClass:
       begin
@@ -1573,9 +1595,11 @@ end;
 
 procedure TmwSimplePasPar.ClassMethodHeading;
 begin
+  if IsFPCGenericRoutine then NextToken;
   if TokenID = ptClass then
     ClassClass;
 
+  if Lexer.FPCSyntax and (ExID=ptOperator) then begin ClassOperatorHeading; Exit; end;
   InitAhead;
   AheadParse.NextToken;
   AheadParse.FunctionProcedureName;
@@ -1689,7 +1713,7 @@ end;
 procedure TmwSimplePasPar.ClassOperatorHeading;
 begin
   ExpectedEx(ptOperator);
-  FunctionProcedureName;
+  if Lexer.FPCSyntax and (TokenID<>ptIdentifier) then FPCOperatorName else FunctionProcedureName;
   if TokenID = ptRoundOpen then
   begin
     FormalParameterList;
@@ -1782,9 +1806,12 @@ end;
 
 procedure TmwSimplePasPar.ClassMethodDirective;
 begin
-  while ExId in ClassMethodDirectiveEnum do
+  while (ExId in ClassMethodDirectiveEnum) or IsFPCRoutineDirective or
+    (Lexer.FPCSyntax and (TokenID=ptSquareOpen)) do
   begin
-    if ExID = ptDispId then
+    if IsFPCRoutineDirective then FPCRoutineDirective
+    else if Lexer.FPCSyntax and (TokenID=ptSquareOpen) then FPCImportDirective
+    else if ExID = ptDispId then
       DispIDSpecifier
     else
       ProceduralDirective;
@@ -2010,7 +2037,8 @@ begin
         ConstParameter;
       end;
     ptIdentifier:
-      case ExID of
+      if Lexer.FPCSyntax and SameText(Lexer.Token,'constref') then ConstParameter
+      else case ExID of
         ptOut: OutParameter;
       else
         ParameterFormal;
@@ -2028,7 +2056,7 @@ end;
 
 procedure TmwSimplePasPar.ConstParameter;
 begin
-  Expected(ptConst);
+  if Lexer.FPCSyntax and SameText(Lexer.Token,'constref') then NextToken else Expected(ptConst);
   ParameterNameList;
   case TokenID of
     ptColon:
@@ -2112,16 +2140,153 @@ begin
   Expected(ptIdentifier);
 end;
 
+function TmwSimplePasPar.IsFPCGenericRoutine:Boolean;
+begin
+  Result:=False;
+  if Lexer.FPCSyntax and SameText(Lexer.Token,'generic') then
+  begin
+    Lexer.InitAhead;
+    Result:=Lexer.AheadTokenID in [ptClass,ptFunction,ptProcedure];
+  end;
+end;
+
+function TmwSimplePasPar.IsFPCPrefix(const Name:string; NextKind:TptTokenKind):Boolean;
+begin
+  Result:=False;
+  if Lexer.FPCSyntax and SameText(Lexer.Token,Name) then
+  begin Lexer.InitAhead; Result:=Lexer.AheadTokenID=NextKind; end;
+end;
+
+function TmwSimplePasPar.IsFPCShift:Boolean;
+begin
+  Result:=Lexer.FPCSyntax and (((TokenID=ptLower) and (Lexer.Buffer.Buf[Lexer.RunPos]='<')) or
+    ((TokenID=ptGreater) and (Lexer.Buffer.Buf[Lexer.RunPos]='>')));
+end;
+
+function TmwSimplePasPar.IsFPCRoutineDirective:Boolean;
+var Name:string;
+begin
+  if not Lexer.FPCSyntax then Exit(False);
+  Name:=LowerCase(Lexer.Token);
+  Result:=((Name='rtlproc') or (Name='compilerproc') or
+    (Name='nostackframe') or (Name='saveregisters') or (Name='iocheck') or
+    (Name='noinline') or (Name='unimplemented') or (Name='interrupt') or (Name='syscall') or
+    (Name='softfloat') or (Name='hardfloat') or (Name='public') or (Name='alias'));
+end;
+
+procedure TmwSimplePasPar.FPCRoutineDirective;
+var Name:string;
+begin
+  Name:=LowerCase(Lexer.Token); NextToken;
+  if ((Name='compilerproc') or (Name='rtlproc')) and (TokenID=ptColon) then
+  begin NextToken; Identifier; end;
+  if (Name='public') and (ExID=ptName) then NameSpecifier
+  else if Name='alias' then
+  begin if TokenID=ptColon then NextToken; StringConst; end;
+  if Name='syscall' then
+  begin
+    if TokenID=ptIdentifier then Identifier;
+    if TokenID=ptIdentifier then Identifier;
+    ConstantExpression;
+  end;
+end;
+
+procedure TmwSimplePasPar.FPCBitpackedType;
+begin
+  NextToken; StructuredType;
+end;
+
+procedure TmwSimplePasPar.FPCParameterLocation;
+begin
+  NextToken; StringConst;
+end;
+
+procedure TmwSimplePasPar.FPCOperatorName;
+begin
+  FParsedFPCOperatorName:='';
+  while TokenID=ptIdentifier do
+  begin
+    FParsedFPCOperatorName:=FParsedFPCOperatorName+Lexer.Token+'.';
+    NextToken; Expected(ptPoint);
+  end;
+  FPCOperatorSymbol;
+end;
+
+procedure TmwSimplePasPar.FPCOperatorSymbol;
+begin
+  if (TokenID=ptStar) and (Lexer.Buffer.Buf[Lexer.RunPos]='*') then
+  begin FParsedFPCOperatorName:=FParsedFPCOperatorName+'**'; NextToken; Expected(ptStar); Exit; end;
+  if not (TokenID in [ptAssign,ptPlus,ptMinus,ptStar,ptSlash,ptEqual,ptNotEqual,
+    ptGreater,ptGreaterEqual,ptLower,ptLowerEqual,ptAnd,ptOr,ptXor,ptNot,ptDiv,ptMod,ptShl,ptShr]) then
+    SynError(InvalidProcedureDeclarationSection);
+  FParsedFPCOperatorName:=FParsedFPCOperatorName+Lexer.Token;
+  NextToken;
+end;
+
+procedure TmwSimplePasPar.FPCOperatorHeading;
+begin
+  ExpectedEx(ptOperator); FPCOperatorName;
+  FormalParameterList;
+  if TokenID=ptIdentifier then Identifier;
+  Expected(ptColon); ReturnType;
+end;
+
+procedure TmwSimplePasPar.FPCImportDirective;
+var Name:string;
+begin
+  FLastImportExternal:=False;
+  Expected(ptSquareOpen);
+  repeat
+    Name:=LowerCase(Lexer.Token);
+    if (Name<>'public') and (Name<>'alias') and (Name<>'external') and
+      (Name<>'name') and (Name<>'cdecl') and (Name<>'stdcall') and
+      (Name<>'compilerproc') and (Name<>'internproc') and (Name<>'internconst') then
+      SynError(InvalidProceduralDirective);
+    if Name='external' then begin FLastImportExternal:=True; RoutineBodyEnd; end;
+    NextToken;
+    if (Name='external') and (ExID=ptName) then NameSpecifier
+    else if TokenID=ptColon then begin NextToken; ConstantExpression; end;
+    if TokenID<>ptComma then Break;
+    NextToken;
+  until False;
+  Expected(ptSquareClose);
+  if TokenID=ptSemicolon then Semicolon;
+end;
+
+procedure TmwSimplePasPar.FPCVariableModifiers;
+var Name:string;
+  function Modifier(const Text:string):Boolean;
+  begin Result:=SameText(Text,'cvar') or SameText(Text,'external') or
+    SameText(Text,'public') or SameText(Text,'export') or SameText(Text,'weakexternal') or
+    SameText(Text,'section'); end;
+begin
+  while TokenID=ptSemicolon do
+  begin
+    InitAhead; AheadParse.NextToken;
+    if not Modifier(AheadParse.Lexer.Token) then Exit;
+    Semicolon;
+    repeat
+      Name:=LowerCase(Lexer.Token); NextToken;
+      if (Name='external') and (TokenID=ptIdentifier) and (ExID<>ptName) and not Modifier(Lexer.Token) then SimpleExpression
+      else if TokenID=ptStringConst then StringConst;
+      if ExID=ptName then NameSpecifier;
+    until not Modifier(Lexer.Token);
+  end;
+end;
+
 procedure TmwSimplePasPar.FormalParameterType;
 begin
   if TokenID = ptArray then
     StructuredType
   else
     TypeID;
+  if Lexer.FPCSyntax and SameText(Lexer.Token,'location') then FPCParameterLocation;
 end;
 
 procedure TmwSimplePasPar.FunctionMethodDeclaration;
 begin
+  if Lexer.FPCSyntax and (ExID=ptOperator) then
+  begin FPCOperatorHeading; FunctionProcedureBlock; Exit; end;
   if (TokenID = ptIdentifier) and (Lexer.ExID = ptOperator) then
     NextToken else
   MethodKind;
@@ -2182,14 +2347,21 @@ var
 begin
   HasBlock := True;
   if TokenID = ptSemiColon then Semicolon;
+  if Lexer.FPCSyntax and (TokenID=ptSquareOpen) then
+  begin FPCImportDirective; if FLastImportExternal then HasBlock:=False; end;
 
-  while ExID in [ptAbstract, ptCdecl, ptDynamic, ptExport, ptExternal, ptDelayed, ptFar,
+  while (ExID in [ptAbstract, ptCdecl, ptDynamic, ptExport, ptExternal, ptDelayed, ptFar,
     ptMessage, ptNear, ptOverload, ptOverride, ptPascal, ptRegister,
     ptReintroduce, ptSafeCall, ptStdCall, ptWinApi, ptExtdecl, ptVirtual, ptLibrary,
     ptPlatform, ptLocal, ptVarargs, ptAssembler, ptStatic, ptInline, ptForward,
-    ptExperimental, ptDeprecated, ptNoreturn] do
+    ptExperimental, ptDeprecated, ptNoreturn]) or IsFPCRoutineDirective do
   begin
-    case ExId of
+    if IsFPCRoutineDirective then
+    begin
+      if SameText(Lexer.Token,'syscall') then HasBlock:=False;
+      FPCRoutineDirective;
+    end
+    else case ExId of
       ptExternal:
         begin
           ProceduralDirective;
@@ -2197,6 +2369,7 @@ begin
         end;
       ptForward:
         begin
+          RoutineBodyEnd;
           ForwardDeclaration;
           HasBlock := False;
         end
@@ -2208,6 +2381,8 @@ begin
     if TokenID = ptSemiColon then Semicolon;
   end;
 
+  if Lexer.FPCSyntax and (TokenID=ptSquareOpen) then
+  begin FPCImportDirective; if FLastImportExternal then HasBlock:=False; end;
   if HasBlock then
   begin
     case TokenID of
@@ -2220,12 +2395,18 @@ begin
         Block;
       end;
     end;
+    RoutineBodyEnd;
     Semicolon;
   end;
 end;
 
+procedure TmwSimplePasPar.RoutineBodyEnd;
+begin
+end;
+
 procedure TmwSimplePasPar.ExternalDirective;
 begin
+  RoutineBodyEnd;
   ExpectedEx(ptExternal);
   case TokenID of
     ptSemiColon:
@@ -2659,6 +2840,16 @@ begin
     Lexer.AsmCode := PreviousAsmCode;
   end;
   Expected(ptEnd);
+  if Lexer.FPCSyntax and (TokenID=ptSquareOpen) then
+  begin
+    NextToken;
+    if TokenID<>ptSquareClose then
+    begin
+      StringConst;
+      while TokenID=ptComma do begin NextToken; StringConst; end;
+    end;
+    Expected(ptSquareClose);
+  end;
 end;
 
 procedure TmwSimplePasPar.AsmStatement;
@@ -3068,6 +3259,7 @@ end;
 
 procedure TmwSimplePasPar.MultiplicativeOperator;
 begin
+  if IsFPCShift then begin NextToken; NextToken; Exit; end;
   case TokenID of
     ptAnd:
       begin
@@ -3206,7 +3398,7 @@ end;
 procedure TmwSimplePasPar.Term;
 begin
   Factor;
-  while TokenID in [ptAnd, ptDiv, ptMod, ptShl, ptShr, ptSlash, ptStar] do
+  while (TokenID in [ptAnd, ptDiv, ptMod, ptShl, ptShr, ptSlash, ptStar]) or IsFPCShift do
   begin
     MultiplicativeOperator;
     Factor;
@@ -3350,12 +3542,15 @@ begin
       end;
   end;
   TypeDirective;
+  if Lexer.FPCSyntax then FPCVariableModifiers;
 end;
 
 procedure TmwSimplePasPar.VarAbsolute;
 begin
   ExpectedEx(ptAbsolute);
   ConstantValue;
+  if Lexer.FPCSyntax and (TokenID=ptColon) then
+  begin NextToken; ConstantValue; end;
 end;
 
 procedure TmwSimplePasPar.VarEqual;
@@ -4041,7 +4236,8 @@ begin
     if TokenID = ptSquareOpen then
       CustomAttribute;
 
-    if (TokenID = ptIdentifier) and
+    if IsFPCGenericRoutine then ClassMethodHeading
+    else if (TokenID = ptIdentifier) and
       not (ExID in [ptPrivate, ptProtected, ptPublished, ptPublic, ptStrict]) then
     begin
       InitAhead;
@@ -4378,6 +4574,12 @@ procedure TmwSimplePasPar.PointerType;
 begin
   Expected(ptPointerSymbol);
   TypeId;
+  if Lexer.FPCSyntax and (TokenID=ptSemicolon) then
+  begin
+    InitAhead; AheadParse.NextToken;
+    if AheadParse.ExID in [ptFar,ptNear] then begin Semicolon; Directive16Bit; end
+    else if SameText(AheadParse.Lexer.Token,'huge') then begin Semicolon; NextToken; end;
+  end;
 end;
 
 procedure TmwSimplePasPar.StructuredType;
@@ -4564,6 +4766,7 @@ end;
 
 procedure TmwSimplePasPar.TypeDeclaration;
 begin
+  if IsFPCPrefix('generic',ptIdentifier) then NextToken;
   TypeName;
   Expected(ptEqual);
 
@@ -4677,6 +4880,8 @@ end;
 
 procedure TmwSimplePasPar.TypeKind;
 begin
+  if Lexer.FPCSyntax and SameText(Lexer.Token,'bitpacked') then
+  begin FPCBitpackedType; Exit; end;
   case TokenID of
     ptAsciiChar, ptFloat, ptIntegerConst, ptMinus, ptNil, ptPlus, ptStringConst, ptConst:
       begin
@@ -4798,6 +5003,7 @@ end;
 
 procedure TmwSimplePasPar.TypeId;
 begin
+  if IsFPCPrefix('specialize',ptIdentifier) then NextToken;
   TypeSimple;
 
   while TokenID = ptPoint do
@@ -4913,6 +5119,7 @@ end;
 
 procedure TmwSimplePasPar.ProcedureDeclarationSection;
 begin
+  if IsFPCGenericRoutine then NextToken;
   if TokenID = ptClass then
   begin
     ClassMethod;
@@ -4999,7 +5206,9 @@ end;
 
 procedure TmwSimplePasPar.ExportedHeading;
 begin
-  case TokenID of
+  if IsFPCGenericRoutine then NextToken;
+  if Lexer.FPCSyntax and (ExID=ptOperator) then FPCOperatorHeading
+  else case TokenID of
     ptFunction:
       begin
         FunctionHeading;
@@ -5014,14 +5223,16 @@ begin
     end;
   end;
   if TokenID = ptSemiColon then Semicolon;
+  if Lexer.FPCSyntax and (TokenID=ptSquareOpen) then FPCImportDirective;
 
-  while ExID in [ptAbstract, ptCdecl, ptDynamic, ptExport, ptExternal, ptFar,
+  while (ExID in [ptAbstract, ptCdecl, ptDynamic, ptExport, ptExternal, ptFar,
     ptMessage, ptNear, ptOverload, ptOverride, ptPascal, ptRegister,
     ptReintroduce, ptSafeCall, ptStdCall, ptWinApi, ptExtdecl, ptVirtual,
     ptDeprecated, ptLibrary, ptPlatform, ptLocal, ptVarargs,
-    ptStatic, ptInline, ptAssembler, ptForward, ptDelayed, ptFinal, ptNoreturn] do
+    ptStatic, ptInline, ptAssembler, ptForward, ptDelayed, ptFinal, ptNoreturn]) or IsFPCRoutineDirective do
   begin
-    case ExID of
+    if IsFPCRoutineDirective then FPCRoutineDirective
+    else case ExID of
       //ptAssembler: DirectiveAssembler;
       ptForward: ForwardDeclaration;
     else
@@ -5029,6 +5240,7 @@ begin
     end;
     if TokenID = ptSemiColon then Semicolon;
   end;
+  if Lexer.FPCSyntax and (TokenID=ptSquareOpen) then FPCImportDirective;
 end;
 
 procedure TmwSimplePasPar.FunctionHeading;
@@ -5074,6 +5286,7 @@ begin
   end;
   while TokenID in [ptIdentifier, ptSquareOpen] do
   begin
+    if (Lexer.FPCSyntax and (ExID=ptOperator)) or IsFPCGenericRoutine then Break;
     if TokenID = ptSquareOpen then
       CustomAttribute
     else
@@ -5097,6 +5310,7 @@ begin
     else
     begin
       InitAhead;
+      if IsFPCPrefix('generic',ptIdentifier) then AheadParse.NextToken;
       AheadParse.NextToken;
       if AheadParse.TokenID = ptLower then
         AheadParse.TypeParams;
@@ -5231,6 +5445,7 @@ begin
         NextToken;
         while TokenID in [ptIdentifier, ptSquareOpen] do
         begin
+          if (Lexer.FPCSyntax and (ExID=ptOperator)) or IsFPCGenericRoutine then Break;
           if TokenID = ptSquareOpen then
             CustomAttribute
           else
@@ -5258,6 +5473,8 @@ end;
 
 procedure TmwSimplePasPar.InterfaceDeclaration;
 begin
+  if (Lexer.FPCSyntax and (ExID=ptOperator)) or IsFPCGenericRoutine then begin ExportedHeading; Exit; end;
+  if Lexer.FPCSyntax and (TokenID=ptProperty) then begin ObjectProperty; Exit; end;
   case TokenID of
     ptConst:
       begin
@@ -5407,9 +5624,9 @@ begin
   end;
   if ParseMode = pmStopAfterImplementationUses then
     Exit;
-  while TokenID in [ptClass, ptConst, ptConstructor, ptDestructor, ptFunction,
+  while (TokenID in [ptClass, ptConst, ptConstructor, ptDestructor, ptFunction,
     ptLabel, ptProcedure, ptResourceString, ptThreadVar, ptType, ptVar,
-    ptExports, ptSquareOpen] do
+    ptExports, ptSquareOpen]) or (Lexer.FPCSyntax and (ExID=ptOperator)) or IsFPCGenericRoutine do
   begin
     DeclarationSection;
   end;
@@ -5422,8 +5639,9 @@ begin
   begin
     UsesClause;
   end;
-  while TokenID in [ptConst, ptFunction, ptResourceString, ptProcedure,
-    ptThreadVar, ptType, ptVar, ptExports, ptSquareOpen] do
+  while (TokenID in [ptConst, ptFunction, ptResourceString, ptProcedure,
+    ptThreadVar, ptType, ptVar, ptExports, ptSquareOpen]) or
+    (Lexer.FPCSyntax and ((ExID=ptOperator) or (TokenID=ptProperty))) or IsFPCGenericRoutine do
   begin
     InterfaceDeclaration;
   end;
@@ -5583,6 +5801,8 @@ procedure TmwSimplePasPar.IndexOp;
 begin
   Expected(ptSquareOpen);
   Expression;
+  if Lexer.FPCSyntax and (TokenID=ptColon) then
+  begin NextToken; Expression; end;
   while TokenID = ptComma do
   begin
     NextToken;
@@ -5665,9 +5885,9 @@ end;
 procedure TmwSimplePasPar.EnumeratedTypeItem;
 begin
   QualifiedIdentifier;
-  if TokenID = ptEqual then
+  if (TokenID = ptEqual) or (Lexer.FPCSyntax and (TokenID=ptAssign)) then
   begin
-    Expected(ptEqual);
+    NextToken;
     ConstantExpression;
   end;
 end;
@@ -5839,7 +6059,7 @@ end;
 
 procedure TmwSimplePasPar.DeclarationSections;
 begin
-  while TokenID in [ptClass, ptConst, ptConstructor, ptDestructor, ptExports, ptFunction, ptLabel, ptProcedure, ptResourceString, ptThreadVar, ptType, ptVar, ptSquareOpen] do
+  while (TokenID in [ptClass, ptConst, ptConstructor, ptDestructor, ptExports, ptFunction, ptLabel, ptProcedure, ptResourceString, ptThreadVar, ptType, ptVar, ptSquareOpen]) or (Lexer.FPCSyntax and (ExID=ptOperator)) or IsFPCGenericRoutine do
   begin
     DeclarationSection;
   end;

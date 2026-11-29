@@ -26,12 +26,13 @@ begin
   Content:='{$macro on}{$define CALL_API:=cdecl; external LibraryName}';
 end;
 function ParseLanguage(const Source:string; const Mode:string='objfpc';
-  const Values:TArray<string>=nil):TSyntaxNode;
+  const Values:TArray<string>=nil; const Intrinsics:TArray<string>=nil;
+  const Scalars:TArray<string>=nil):TSyntaxNode;
 var B:TPasSyntaxTreeBuilder; C:TPasParserContext; S:TStringStream;
 begin
   B:=TPasSyntaxTreeBuilder.Create; C:=nil; S:=nil;
   try
-    C:=TPasParserContext.Create(36,36,['FPC'],nil,nil,False,nil,nil,True,Mode,Values);
+    C:=TPasParserContext.Create(36,36,['FPC'],nil,nil,False,nil,Scalars,True,Mode,Values,False,Intrinsics);
     C.ApplyTo(B); B.IncludeHandler:=TLanguageIncludes.Create;
     S:=TStringStream.Create(Source); Result:=B.Run(S,'Language.pas');
   finally S.Free; B.Free; C.Free; end;
@@ -240,7 +241,7 @@ begin
   finally Root.Free; end;
   Root:=nil; Failed:=False;
   try
-    try Root:=ParseLanguage('program Example;{$setc VALUE:=1 or 2}begin end.','macpas');
+    try Root:=ParseLanguage('program Example;{$setc VALUE:=2 or 4}begin end.','macpas');
     except on E:ESyntaxTreeException do Failed:=Pos('Boolean operand',E.Message)>0; end;
     AssertTrue(Failed,'Unsupported integer SETC must not silently become Boolean 1');
   finally Root.Free; end;
@@ -304,6 +305,140 @@ begin
   try AssertEquals('Alpha',TValuedSyntaxNode(FindDescendant(Named(Root,ntConstant,'RoutineName'),ntLiteral)).Value);
   finally Root.Free; end;
 end;
+procedure TestVerifiedConditionalIntrinsics;
+var Root:TSyntaxNode;
+begin
+  Root:=ParseLanguage('program Example;{$if (HIGH(TLayout)=31) and (LOW(UnitScope.TLayout)=0)'+
+    ' and (SIZEOF(TLayout)=8) and (SIZEOF(UnitScope.Inner.TLarge)>2147483647)}'+
+    'const Selected=1;{$else}invalid !!!{$endif}begin end.',
+    'objfpc',nil,['HIGH(TLayout)=31','LOW(UnitScope.TLayout)=0','SIZEOF(TLayout)=8',
+    'SIZEOF(UnitScope.Inner.TLarge)=4294967296']);
+  try AssertNotNil(Named(Root,ntConstant,'Selected')); finally Root.Free; end;
+end;
+procedure TestMissingIntrinsicAndValidation;
+var Root:TSyntaxNode; Failed:Boolean; Lex:TmwBasePasLex;
+begin
+  Root:=nil; Failed:=False;
+  try
+    try Root:=ParseLanguage('program Example;{$if HIGH(TUnavailable)>0}begin{$endif}end.');
+    except on E:ESyntaxTreeException do Failed:=Pos('Missing verified conditional intrinsic',E.Message)>0; end;
+    AssertTrue(Failed);
+  finally Root.Free; end;
+  Lex:=TmwBasePasLex.Create;
+  try
+    Failed:=False;
+    try Lex.SetConditionalIntrinsics(['HIGH(T)=1','high( T )=2']);
+    except on E:EArgumentException do Failed:=True; end;
+    AssertTrue(Failed);
+    Failed:=False;
+    try Lex.SetConditionalIntrinsics(['HIGH(T..Value)=1']);
+    except on E:EArgumentException do Failed:=True; end;
+    AssertTrue(Failed);
+    Failed:=False;
+    try Lex.SetConditionalIntrinsics(['RUN(T)=1']);
+    except on E:EArgumentException do Failed:=True; end;
+    AssertTrue(Failed);
+    Failed:=False;
+    try Lex.SetConditionalIntrinsics(['SIZEOF(T)=-1']);
+    except on E:EArgumentException do Failed:=True; end;
+    AssertTrue(Failed);
+  finally Lex.Free; end;
+end;
+procedure TestIntegerConditionals;
+var Root:TSyntaxNode;
+begin
+  Root:=ParseLanguage('program Example;{$if ((1 shl SHIFT)=32) and ((127 and 15)=15)'+
+    ' and ((8 or 2)=10) and ((15 xor 7)=8) and ((not 7)=-8)'+
+    ' and ((not 0)=1) and ((not 1)=0) and (true+2=3) and ((2 and true)=0)'+
+    ' and ((1 or 2)=1) and ((0 and 2)=0)'+
+    ' and ((32 shr 2)=8) and ((OFFSET+7-2)=25) and ((3*8 div 4 mod 5)=1)}const Selected=1;'+
+    '{$else}invalid !!!{$endif}begin end.','objfpc',nil,nil,['SHIFT=5','OFFSET=20']);
+  try AssertNotNil(Named(Root,ntConstant,'Selected')); finally Root.Free; end;
+end;
+procedure TestShortCircuitUnknownValues;
+var Root:TSyntaxNode;
+begin
+  Root:=ParseLanguage('program Example;{$if false and UnknownValue}invalid !!!{$endif}'+
+    '{$if true or (HIGH(TUnavailable)>0)}const Selected=1;{$endif}'+
+    '{$ifc not undefined MISSING and MISSING}invalid !!!{$endc}'+
+    '{$if false and ((1 and UNKNOWN)=3)}invalid !!!{$endif}'+
+    '{$if false and (-UNKNOWN>0)}invalid !!!{$endif}begin end.','macpas');
+  try AssertNotNil(Named(Root,ntConstant,'Selected')); finally Root.Free; end;
+end;
+procedure TestSetcDefinitionAndBooleanType;
+var Root:TSyntaxNode;
+begin
+  Root:=ParseLanguage('program Example;{$setc FLAG:=false}'+
+    '{$ifndef FLAG}invalid !!!{$endif}{$ifc FLAG}invalid !!!{$endc}'+
+    '{$setc FLAG:=true}{$ifc not defined FLAG or not FLAG}invalid !!!{$endc}'+
+    '{$setc COPY:=FLAG}{$ifc not COPY}invalid !!!{$endc}'+
+    '{$undef FLAG}{$ifdef FLAG}invalid !!!{$endif}'+
+    '{$ifc defined FLAG and FLAG}invalid !!!{$endc}begin end.','macpas');
+  Root.Free;
+end;
+procedure TestTypedConstantLinkage;
+var Root:TSyntaxNode;
+begin
+  Root:=ParseLanguage('program Example;const Exported:Pointer=nil;public name ''example_export'';'+
+    'begin end.');
+  try AssertNotNil(Named(Root,ntConstant,'Exported')); finally Root.Free; end;
+end;
+procedure TestMixedRoutineDirectives;
+var Root:TSyntaxNode;
+begin
+  Root:=ParseLanguage('unit Example;interface procedure Work; iocheck;'+
+    '[public,alias:''example_work'']; nostackframe;implementation '+
+    'procedure Work; iocheck; [public,alias:''example_work'']; nostackframe;begin end;end.');
+  try AssertEquals(2,CountDescendants(Root,ntMethod)); finally Root.Free; end;
+end;
+procedure TestSpecializedExpression;
+var Root:TSyntaxNode;
+begin
+  Root:=ParseLanguage('program Example;type generic TBox<T>=record Value:T;end;'+
+    'var Value:Integer;begin specialize TBox<Integer>(Value).Value:=1;end.');
+  try AssertEquals(1,CountDescendants(Root,ntAssign)); finally Root.Free; end;
+end;
+procedure TestMacPasBindingSyntax;
+var Root:TSyntaxNode;
+begin
+  Root:=ParseLanguage('unit Example;interface type TCallback=reference to procedure(Value:Integer);cblock;'+
+    'procedure Apply(property:Pointer; Class:Pointer; out:Pointer); external name ''apply'';'+
+    'function FormatText(Text:PChar;...):Integer;external name ''format_text'';implementation end.','macpas');
+  try AssertNotNil(Named(Root,ntTypeDecl,'TCallback')); AssertEquals(2,CountDescendants(Root,ntMethod));
+  finally Root.Free; end;
+end;
+procedure TestConditionalArithmeticBounds;
+var Root:TSyntaxNode; Expression:string; Failed:Boolean;
+begin
+  for Expression in TArray<string>.Create('MAXIMUM+1','MINIMUM-1','MAXIMUM*2',
+    'MINIMUM*-1','-MINIMUM','MINIMUM div -1','1 div 0','1 mod 0','1 shl 64','1 shl -1','1 and 2') do
+  begin
+    Failed:=False; Root:=nil;
+    try
+      try Root:=ParseLanguage('program Example;{$if ('+Expression+')=0}begin{$else}begin{$endif}end.',
+        'objfpc',nil,nil,['MAXIMUM=9223372036854775807','MINIMUM=-9223372036854775808']);
+      except on E:ESyntaxTreeException do Failed:=True; end;
+      AssertTrue(Failed,'Invalid arithmetic must diagnose: '+Expression);
+    finally Root.Free; end;
+  end;
+  Root:=ParseLanguage('program Example;{$if (MINIMUM mod -1)=0}const Selected=1;'+
+    '{$else}invalid !!!{$endif}begin end.','objfpc',nil,nil,['MINIMUM=-9223372036854775808']);
+  try AssertNotNil(Named(Root,ntConstant,'Selected')); finally Root.Free; end;
+end;
+procedure TestSetcClearPreservesContextValues;
+var B:TPasSyntaxTreeBuilder; C:TPasParserContext; S:TStringStream; Root:TSyntaxNode;
+begin
+  B:=TPasSyntaxTreeBuilder.Create; C:=nil; S:=nil;
+  try
+    C:=TPasParserContext.Create(36,36,nil,nil,nil,False,nil,['EXTERNAL_COUNT=7'],True,'macpas');
+    C.ApplyTo(B);
+    S:=TStringStream.Create('program First;{$setc FLAG:=true}begin end.');
+    Root:=B.Run(S); Root.Free; FreeAndNil(S); B.ClearDefines;
+    S:=TStringStream.Create('program Second;{$ifdef FLAG}invalid !!!{$endif}'+
+      '{$undef EXTERNAL_COUNT}{$if EXTERNAL_COUNT<>7}invalid !!!{$endif}begin end.');
+    Root:=B.Run(S); Root.Free;
+  finally S.Free; C.Free; B.Free; end;
+end;
 procedure RunLanguageFeaturesTests;
 begin
   RunTest('Language.MacroPhysicalSelection',TestMacrosAndPhysicalSelection);
@@ -326,5 +461,16 @@ begin
   RunTest('Language.RoutineIncludeName',TestRoutineIncludeUsesUnqualifiedName);
   RunTest('Language.MacroBudgetsAndEmpty',TestMacroBudgetsAndEmptyExpansion);
   RunTest('Language.OptInAndInvalidScalars',TestOptInAndInvalidScalarNames);
+  RunTest('Language.VerifiedIntrinsics',TestVerifiedConditionalIntrinsics);
+  RunTest('Language.IntrinsicValidation',TestMissingIntrinsicAndValidation);
+  RunTest('Language.IntegerConditionals',TestIntegerConditionals);
+  RunTest('Language.ShortCircuitUnknownValues',TestShortCircuitUnknownValues);
+  RunTest('Language.SetcDefinitionAndType',TestSetcDefinitionAndBooleanType);
+  RunTest('Language.TypedConstantLinkage',TestTypedConstantLinkage);
+  RunTest('Language.MixedRoutineDirectives',TestMixedRoutineDirectives);
+  RunTest('Language.SpecializedExpression',TestSpecializedExpression);
+  RunTest('Language.MacPasBindings',TestMacPasBindingSyntax);
+  RunTest('Language.ConditionalArithmeticBounds',TestConditionalArithmeticBounds);
+  RunTest('Language.SetcClearAndContext',TestSetcClearPreservesContextValues);
 end;
 end.

@@ -55,6 +55,20 @@ declarations, symbolic operators and MacPas conditionals. Generated names retain
 explicit physical-range limitations. Optional per-run declaration-presence scopes
 help conditionals without inventing unknown external declarations.
 
+The **2026-11-30** follow-up adds verified HIGH/LOW/SIZEOF result catalogs, checked
+integer conditional arithmetic, typed SETC state and short-circuit repairs.
+Typed-constant linkage, specialized expressions, mixed routine directives and
+MacPas binding syntax now retain full extraction.
+Of **36** previously unresolved/partial inputs, **7** now parse fully, **8** retain
+interface recovery and **21** retain explicit full-text fallback. Their isolated
+indexes contain **87,623** AST records and pass SQLite/FTS checks and **45** searches.
+Across the earlier 65-input set, **36** parse fully, **8** partially and **21** retain
+fallback (**99,382** aggregate consumer records). Earlier full positives are
+preserved. The remaining limits require unavailable dependency/private RTL layout
+context or involve invalid, foreign or legacy input. All **212** headless checks
+pass on Delphi Win32/Win64 and Windows FPC. This is a focused follow-up, not a new
+full-corpus parse or performance measurement; source details remain private.
+
 A focused **2026-11-29** repeat of **65** unresolved inputs extracts **41,403**
 records from **41** inputs: **29** full parses and **12** interface recoveries;
 **24** retain explicit fallback. All **65** isolated SQLite/FTS checks and **118**

@@ -372,6 +372,7 @@ type
     procedure FinallyBlock; virtual;
     procedure FormalParameterList; virtual;
     procedure FormalParameterSection; virtual;
+    procedure FPCVarargsParameter; virtual;
     procedure ForStatement; virtual;
     procedure ForStatementDownTo; virtual;
     procedure ForStatementFrom; virtual;
@@ -2032,6 +2033,8 @@ begin
   while TokenID = ptSquareOpen do
     CustomAttribute;
   case TokenID of
+    ptDotDot:
+      if Lexer.FPCSyntax and (Lexer.SourceMode='macpas') then FPCVarargsParameter;
     ptConst:
       begin
         ConstParameter;
@@ -2039,7 +2042,9 @@ begin
     ptIdentifier:
       if Lexer.FPCSyntax and SameText(Lexer.Token,'constref') then ConstParameter
       else case ExID of
-        ptOut: OutParameter;
+        ptOut:
+          if Lexer.FPCSyntax and (Lexer.SourceMode='macpas') then ParameterFormal
+          else OutParameter;
       else
         ParameterFormal;
       end;
@@ -2052,6 +2057,13 @@ begin
         VarParameter;
       end;
   end;
+end;
+
+procedure TmwSimplePasPar.FPCVarargsParameter;
+begin
+  if Lexer.Buffer.Buf[Lexer.RunPos]<>'.' then SynError(InvalidParameter);
+  Expected(ptDotDot); Expected(ptPoint);
+  if TokenID<>ptRoundClose then SynError(InvalidParameter);
 end;
 
 procedure TmwSimplePasPar.ConstParameter;
@@ -2240,7 +2252,8 @@ begin
     Name:=LowerCase(Lexer.Token);
     if (Name<>'public') and (Name<>'alias') and (Name<>'external') and
       (Name<>'name') and (Name<>'cdecl') and (Name<>'stdcall') and
-      (Name<>'compilerproc') and (Name<>'internproc') and (Name<>'internconst') then
+      (Name<>'compilerproc') and (Name<>'internproc') and (Name<>'internconst') and
+      not IsFPCRoutineDirective then
       SynError(InvalidProceduralDirective);
     if Name='external' then begin FLastImportExternal:=True; RoutineBodyEnd; end;
     NextToken;
@@ -2347,16 +2360,16 @@ var
 begin
   HasBlock := True;
   if TokenID = ptSemiColon then Semicolon;
-  if Lexer.FPCSyntax and (TokenID=ptSquareOpen) then
-  begin FPCImportDirective; if FLastImportExternal then HasBlock:=False; end;
 
   while (ExID in [ptAbstract, ptCdecl, ptDynamic, ptExport, ptExternal, ptDelayed, ptFar,
     ptMessage, ptNear, ptOverload, ptOverride, ptPascal, ptRegister,
     ptReintroduce, ptSafeCall, ptStdCall, ptWinApi, ptExtdecl, ptVirtual, ptLibrary,
     ptPlatform, ptLocal, ptVarargs, ptAssembler, ptStatic, ptInline, ptForward,
-    ptExperimental, ptDeprecated, ptNoreturn]) or IsFPCRoutineDirective do
+    ptExperimental, ptDeprecated, ptNoreturn]) or IsFPCRoutineDirective or (Lexer.FPCSyntax and (TokenID=ptSquareOpen)) do
   begin
-    if IsFPCRoutineDirective then
+    if Lexer.FPCSyntax and (TokenID=ptSquareOpen) then
+    begin FPCImportDirective; if FLastImportExternal then HasBlock:=False; end
+    else if IsFPCRoutineDirective then
     begin
       if SameText(Lexer.Token,'syscall') then HasBlock:=False;
       FPCRoutineDirective;
@@ -2381,8 +2394,6 @@ begin
     if TokenID = ptSemiColon then Semicolon;
   end;
 
-  if Lexer.FPCSyntax and (TokenID=ptSquareOpen) then
-  begin FPCImportDirective; if FLastImportExternal then HasBlock:=False; end;
   if HasBlock then
   begin
     case TokenID of
@@ -3908,6 +3919,7 @@ end;
 
 procedure TmwSimplePasPar.Variable; (* Attention: could also came from proc_call ! ! *)
 begin
+  if IsFPCPrefix('specialize',ptIdentifier) then NextToken;
   QualifiedIdentifier;
   VariableTail;
 end;
@@ -5046,8 +5058,10 @@ begin
 end;
 
 procedure TmwSimplePasPar.ConstantDeclaration;
+var TypedConstant:Boolean;
 begin
   ConstantName;
+  TypedConstant:=TokenID=ptColon;
   case TokenID of
     ptEqual:
       begin
@@ -5063,6 +5077,7 @@ begin
     end;
   end;
   TypeDirective;
+  if TypedConstant and Lexer.FPCSyntax then FPCVariableModifiers;
 end;
 
 procedure TmwSimplePasPar.ConstantColon;
@@ -5223,15 +5238,15 @@ begin
     end;
   end;
   if TokenID = ptSemiColon then Semicolon;
-  if Lexer.FPCSyntax and (TokenID=ptSquareOpen) then FPCImportDirective;
 
   while (ExID in [ptAbstract, ptCdecl, ptDynamic, ptExport, ptExternal, ptFar,
     ptMessage, ptNear, ptOverload, ptOverride, ptPascal, ptRegister,
     ptReintroduce, ptSafeCall, ptStdCall, ptWinApi, ptExtdecl, ptVirtual,
     ptDeprecated, ptLibrary, ptPlatform, ptLocal, ptVarargs,
-    ptStatic, ptInline, ptAssembler, ptForward, ptDelayed, ptFinal, ptNoreturn]) or IsFPCRoutineDirective do
+    ptStatic, ptInline, ptAssembler, ptForward, ptDelayed, ptFinal, ptNoreturn]) or IsFPCRoutineDirective or (Lexer.FPCSyntax and (TokenID=ptSquareOpen)) do
   begin
-    if IsFPCRoutineDirective then FPCRoutineDirective
+    if Lexer.FPCSyntax and (TokenID=ptSquareOpen) then FPCImportDirective
+    else if IsFPCRoutineDirective then FPCRoutineDirective
     else case ExID of
       //ptAssembler: DirectiveAssembler;
       ptForward: ForwardDeclaration;
@@ -5240,7 +5255,6 @@ begin
     end;
     if TokenID = ptSemiColon then Semicolon;
   end;
-  if Lexer.FPCSyntax and (TokenID=ptSquareOpen) then FPCImportDirective;
 end;
 
 procedure TmwSimplePasPar.FunctionHeading;
@@ -5975,6 +5989,15 @@ begin
     ptStatic, ptInline, ptExperimental, ptDeprecated, ptNoreturn, ptVarargs] do
   begin
     ProceduralDirective;
+  end;
+  if Lexer.FPCSyntax then
+  begin
+    if TokenID=ptSemicolon then
+    begin
+      InitAhead; AheadParse.NextToken;
+      if SameText(AheadParse.Lexer.Token,'cblock') then Semicolon;
+    end;
+    if SameText(Lexer.Token,'cblock') then FPCRoutineDirective;
   end;
 end;
 

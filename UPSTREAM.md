@@ -2,6 +2,14 @@
 
 ## Integrated local language/context extensions
 
+The implemented conditional-result catalog supplies verified HIGH/LOW/SIZEOF
+values through copied job contexts and lookahead. Checked Int64/bitwise
+conditionals, typed SETC bindings, UNDEFINED guards and inactive-operand handling
+repair source preprocessing. Typed-constant linkage, specialized expressions,
+mixed routine/bracket qualifiers and MacPas ellipses/cblock/contextual parameter
+names extend the grammar while preserving existing AST kinds and source ranges.
+The memory profiler also consumes optional verified intrinsic results.
+
 The implemented [FPC source features](LANGUAGE-FEATURES.md) are local adaptations:
 virtual-buffer object macros, explicit include values, source modes, generic and
 low-level declarations, symbolic operators and MacPas conditionals. Existing AST

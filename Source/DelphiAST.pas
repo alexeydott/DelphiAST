@@ -130,6 +130,7 @@ type
     procedure CompoundStatement; override;
     procedure FPCBitpackedType; override;
     procedure FPCParameterLocation; override;
+    procedure FPCVarargsParameter; override;
     procedure FPCRoutineDirective; override;
     procedure FPCOperatorHeading; override;
     procedure FPCOperatorName; override;
@@ -1289,6 +1290,12 @@ end;
 procedure TPasSyntaxTreeBuilder.FPCParameterLocation;
 begin
   FStack.Push(ntExternal).Attribute[anKind]:='parameter-location';
+  try inherited; finally FStack.Pop; end;
+end;
+
+procedure TPasSyntaxTreeBuilder.FPCVarargsParameter;
+begin
+  FStack.Push(ntParameters).Attribute[anKind]:='varargs';
   try inherited; finally FStack.Pop; end;
 end;
 

@@ -34,6 +34,7 @@ def main():
         unit.write_bytes(('unit Example; interface {$IFDEF JOB_CONTEXT}type TItem = class '+
             '{$I fields.inc} end;{$ELSE}invalid syntax{$ENDIF} '+
             '{$IFOPT R-}invalid syntax{$ENDIF}{$IF INPUT_LEVEL<>7}invalid syntax{$IFEND} '+
+            '{$IF HIGH(TExternalLayout)<>31}invalid syntax{$IFEND} '+
             '{$IFDEF VER360}invalid syntax{$ENDIF}implementation end.').encode('utf-16'))
         inc.write_bytes(b'Value: string;\r\nOther: string;')
         bad.write_text('unit Broken; interface implementation procedure Incomplete(',encoding='utf-8')
@@ -41,6 +42,7 @@ def main():
         context=root/'context.json'; context.write_text(json.dumps(dict(schemaVersion=1,
             compilerVersion=36,rtlVersion=36,defines=['JOB_CONTEXT'],includePaths=[str(root)],
             inheritCompilerDefines=False,conditionalSwitches=['R+'],conditionalValues=['INPUT_LEVEL=7'],
+            conditionalIntrinsics=['HIGH(TExternalLayout)=31'],
             searchPaths=[],browsingPaths=[])),encoding='utf-8')
         result=run(args.exe, '@'+str(manifest),1,1,'repeated',262144,context)
         assert result['filesParsed']==1 and result['filesFailed']==1

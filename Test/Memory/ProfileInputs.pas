@@ -18,7 +18,7 @@ implementation
 uses System.IOUtils, DelphiAST.Source;
 
 function LoadProfileContext(const FileName: string): TPasParserContext;
-var Parsed: TJSONValue; Obj: TJSONObject; Switches,Values:TArray<string>;
+var Parsed: TJSONValue; Obj: TJSONObject; Switches,Values,Intrinsics:TArray<string>;
   function Strings(const Name: string): TArray<string>;
   var Items: TJSONArray; I: Integer;
   begin
@@ -31,12 +31,13 @@ begin
     if not (Parsed is TJSONObject) then raise Exception.Create('Invalid compiler context');
     Obj:=TJSONObject(Parsed);
     if Obj.GetValue<Integer>('schemaVersion')<>1 then raise Exception.Create('Unsupported compiler context');
-    Switches:=nil; Values:=nil;
+    Switches:=nil; Values:=nil; Intrinsics:=nil;
     if Obj.GetValue<TJSONArray>('conditionalSwitches',nil)<>nil then Switches:=Strings('conditionalSwitches');
     if Obj.GetValue<TJSONArray>('conditionalValues',nil)<>nil then Values:=Strings('conditionalValues');
+    if Obj.GetValue<TJSONArray>('conditionalIntrinsics',nil)<>nil then Intrinsics:=Strings('conditionalIntrinsics');
     Result:=TPasParserContext.Create(Obj.GetValue<Double>('compilerVersion'),Obj.GetValue<Double>('rtlVersion'),
       Strings('defines'),Strings('includePaths'),Strings('searchPaths')+Strings('browsingPaths'),
-      Obj.GetValue<Boolean>('inheritCompilerDefines',True),Switches,Values);
+      Obj.GetValue<Boolean>('inheritCompilerDefines',True),Switches,Values,False,'delphi',nil,False,Intrinsics);
   finally Parsed.Free; end;
 end;
 

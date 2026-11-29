@@ -74,6 +74,8 @@ type
   TConditionalInteger = record
     Name: string;
     Value: Int64;
+    IsBoolean: Boolean;
+    SourceDefined: Boolean;
   end;
   TTextMacro = record
     Name, Value: string;
@@ -116,11 +118,11 @@ type
   private
     FTextMacros, FIncludeValues: TArray<TTextMacro>;
     FFPCSyntax, FMacrosEnabled, FUsedExpansion, FNestedComments: Boolean;
-    FStrictConditionalBoolean: Boolean;
     FSourceMode, FCurrentRoutine: string;
     FExpandedCharacters: Integer;
     FCommentState: TCommentState;
     FConditionalValues: TArray<TConditionalInteger>;
+    FConditionalIntrinsics: TArray<TConditionalInteger>;
     // 0 unknown, 1 disabled, 2 enabled, 3 not a Boolean option (both IFOPT signs false).
     FCompilerSwitches: array[0..25] of Byte;
     FSwitchStack: TArray<TBytes>;
@@ -378,6 +380,7 @@ type
     function IsDeclared(const ADefine: string): Boolean;
     procedure SetIncludeValues(const Values: TArray<string>);
     procedure SetConditionalValues(const Values: TArray<string>);
+    procedure SetConditionalIntrinsics(const Values: TArray<string>);
     procedure SetCompilerSwitches(const Switches: TArray<string>);
     procedure ClearDefines;
     procedure InitDefinesDefinedByCompiler;
@@ -607,7 +610,7 @@ begin
 end;
 
 procedure TmwBasePasLex.DefineScalar(const Text:string);
-var Name,Value:string; I,N,J:Integer; Number:Int64;
+var Name,Value:string; I,N,J:Integer; Number:Int64; BooleanScalar:Boolean;
 begin
   I:=Pos(':=',Text);
   if I<2 then raise EConditionalExpressionError.Create('SETC requires NAME := value');
@@ -619,27 +622,35 @@ begin
       raise EConditionalExpressionError.Create('Invalid SETC identifier');
   if (Name='TRUE') or (Name='FALSE') or (Name='COMPILERVERSION') or
     (Name='RTLVERSION') or (Name='DEFINED') or (Name='DECLARED') or (Name='SIZEOF') or
+    (Name='HIGH') or (Name='LOW') or (Name='UNDEFINED') or
     (Name='NOT') or (Name='AND') or (Name='OR') or (Name='XOR') then
     raise EConditionalExpressionError.Create('SETC shadows a built-in: '+Name);
+  BooleanScalar:=False;
   if not TryStrToInt64(Value,Number) then
   begin
     N:=-1;
     for J:=0 to High(FConditionalValues) do
       if SameText(FConditionalValues[J].Name,Value) then begin N:=J; Break; end;
-    if N>=0 then Number:=FConditionalValues[N].Value
+    if N>=0 then
+    begin Number:=FConditionalValues[N].Value; BooleanScalar:=FConditionalValues[N].IsBoolean; end
     else
     begin
       // Do not silently coerce unsupported SETC integer expressions to truth.
-      FStrictConditionalBoolean:=True;
-      try
-        if EvaluateConditionalExpression(Value) then Number:=1 else Number:=0;
-      finally FStrictConditionalBoolean:=False; end;
+      if EvaluateConditionalExpression(Value) then Number:=1 else Number:=0;
+      BooleanScalar:=True;
     end;
   end;
+  if not IsDefined(Name) then AddDefine(Name);
   for I:=0 to High(FConditionalValues) do
-    if FConditionalValues[I].Name=Name then begin FConditionalValues[I].Value:=Number; Exit; end;
+    if FConditionalValues[I].Name=Name then
+    begin
+      FConditionalValues[I].Value:=Number; FConditionalValues[I].IsBoolean:=BooleanScalar;
+      FConditionalValues[I].SourceDefined:=True; Exit;
+    end;
   N:=Length(FConditionalValues); SetLength(FConditionalValues,N+1);
   FConditionalValues[N].Name:=Name; FConditionalValues[N].Value:=Number;
+  FConditionalValues[N].IsBoolean:=BooleanScalar;
+  FConditionalValues[N].SourceDefined:=True;
 end;
 
 procedure TmwBasePasLex.DefineText(const Text: string);
@@ -691,6 +702,48 @@ begin
   FBuffer:=NewBuffer; Next;
 end;
 
+procedure TmwBasePasLex.SetConditionalIntrinsics(const Values: TArray<string>);
+var Entry, Name, Operation, Identifier: string; I,J,N,Open:Integer; Number:Int64;
+begin
+  FConditionalIntrinsics:=nil;
+  for Entry in Values do
+  begin
+    I:=Pos('=',Entry); Name:=UpperCase(Trim(Copy(Entry,1,I-1)));
+    Open:=Pos('(',Name);
+    if (I=0) or (Open<2) or (Name='') then
+      raise EArgumentException.Create('Conditional intrinsics require HIGH/LOW/SIZEOF(identifier)=integer');
+    if (Name[Length(Name)]<>')') or not TryStrToInt64(Trim(Copy(Entry,I+1,MaxInt)),Number) then
+      raise EArgumentException.Create('Conditional intrinsics require HIGH/LOW/SIZEOF(identifier)=integer');
+    Operation:=Trim(Copy(Name,1,Open-1));
+    if (Operation<>'HIGH') and (Operation<>'LOW') and (Operation<>'SIZEOF') then
+      raise EArgumentException.Create('Unsupported conditional intrinsic');
+    if (Operation='SIZEOF') and (Number<0) then
+      raise EArgumentException.Create('SIZEOF results must be nonnegative');
+    Identifier:=Trim(Copy(Name,Open+1,Length(Name)-Open-1));
+    if Identifier='' then raise EArgumentException.Create('Missing conditional intrinsic identifier');
+    for J:=1 to Length(Identifier) do
+    begin
+      if not CharInSet(Identifier[J],['A'..'Z','_','0'..'9','.']) then
+        raise EArgumentException.Create('Invalid conditional intrinsic identifier');
+      if J=1 then
+      begin
+        if CharInSet(Identifier[J],['0'..'9','.']) then
+          raise EArgumentException.Create('Invalid conditional intrinsic identifier');
+      end
+      else if (Identifier[J-1]='.') and CharInSet(Identifier[J],['0'..'9','.']) then
+        raise EArgumentException.Create('Invalid conditional intrinsic identifier');
+    end;
+    if Identifier[Length(Identifier)]='.' then
+      raise EArgumentException.Create('Invalid conditional intrinsic identifier');
+    Name:=Operation+'('+Identifier+')';
+    for J:=0 to High(FConditionalIntrinsics) do
+      if FConditionalIntrinsics[J].Name=Name then
+        raise EArgumentException.Create('Duplicate conditional intrinsic');
+    N:=Length(FConditionalIntrinsics); SetLength(FConditionalIntrinsics,N+1);
+    FConditionalIntrinsics[N].Name:=Name; FConditionalIntrinsics[N].Value:=Number;
+  end;
+end;
+
 procedure TmwBasePasLex.SetConditionalValues(const Values: TArray<string>);
 var Value, Name: string; I, J, N: Integer; Number: Int64;
 begin
@@ -705,6 +758,7 @@ begin
         raise EArgumentException.Create('Invalid conditional value identifier');
     if (Name='TRUE') or (Name='FALSE') or (Name='COMPILERVERSION') or
       (Name='RTLVERSION') or (Name='DEFINED') or (Name='DECLARED') or (Name='SIZEOF') or
+      (Name='HIGH') or (Name='LOW') or (Name='UNDEFINED') or
       (Name='NOT') or (Name='AND') or (Name='OR') or (Name='XOR') then
       raise EArgumentException.Create('Conditional value shadows a built-in: '+Name);
     for J:=0 to High(FConditionalValues) do
@@ -712,6 +766,8 @@ begin
         raise EArgumentException.Create('Duplicate conditional value: '+Name);
     N:=Length(FConditionalValues); SetLength(FConditionalValues,N+1);
     FConditionalValues[N].Name:=Name; FConditionalValues[N].Value:=Number;
+    FConditionalValues[N].IsBoolean:=False;
+    FConditionalValues[N].SourceDefined:=False;
   end;
 end;
 
@@ -794,10 +850,17 @@ begin
 end;
 
 procedure TmwBasePasLex.ClearDefines;
+var I:Integer;
 begin
   ResetConditionalStack;
   FDefines := nil;
   FTextMacros:=nil; FMacrosEnabled:=False;
+  for I:=High(FConditionalValues) downto 0 do
+    if FConditionalValues[I].SourceDefined then
+    begin
+      FConditionalValues[I]:=FConditionalValues[High(FConditionalValues)];
+      SetLength(FConditionalValues,Length(FConditionalValues)-1);
+    end;
 end;
 
 procedure TmwBasePasLex.CloneDefinesFrom(ALexer: TmwBasePasLex);
@@ -811,8 +874,8 @@ begin
   FNestedComments:=ALexer.FNestedComments;
   FSourceMode:=ALexer.FSourceMode; FCurrentRoutine:=ALexer.FCurrentRoutine;
   FUsedExpansion:=ALexer.FUsedExpansion; FExpandedCharacters:=ALexer.FExpandedCharacters;
-  FStrictConditionalBoolean:=ALexer.FStrictConditionalBoolean;
   FConditionalValues := Copy(ALexer.FConditionalValues);
+  FConditionalIntrinsics := Copy(ALexer.FConditionalIntrinsics);
   FCompilerSwitches := ALexer.FCompilerSwitches;
   FSwitchStack := Copy(ALexer.FSwitchStack);
   FTargetCompilerVersion := ALexer.FTargetCompilerVersion;
@@ -1189,7 +1252,11 @@ end;
 function TmwBasePasLex.Func54: TptTokenKind;
 begin
   Result := ptIdentifier;
-  if KeyComp('Class') then Result := ptClass;
+  if KeyComp('Class') then
+  begin
+    if FFPCSyntax and (FSourceMode='macpas') then FExID:=ptClass
+    else Result:=ptClass;
+  end;
 end;
 
 function TmwBasePasLex.Func55: TptTokenKind;
@@ -1570,7 +1637,11 @@ end;
 function TmwBasePasLex.Func133: TptTokenKind;
 begin
   Result := ptIdentifier;
-  if KeyComp('Property') then Result := ptProperty;
+  if KeyComp('Property') then
+  begin
+    if FFPCSyntax and (FSourceMode='macpas') then FExID:=ptProperty
+    else Result:=ptProperty;
+  end;
 end;
 
 function TmwBasePasLex.Func136: TptTokenKind;
@@ -2162,7 +2233,7 @@ end;
 function TmwBasePasLex.EvaluateConditionalExpression(const AParams: string): Boolean;
 type
   TExpressionToken = (etEnd, etIdentifier, etNumber, etOpen, etClose,
-    etCompare, etPlus, etMinus, etDot);
+    etCompare, etPlus, etMinus, etDot, etMultiply);
   TValueKind = (vkBoolean, vkInteger, vkReal);
   TExpressionValue = record
     Kind: TValueKind;
@@ -2202,6 +2273,7 @@ var
       ')': begin TokenKind := etClose; Inc(Position); end;
       '+': begin TokenKind := etPlus; Inc(Position); end;
       '-': begin TokenKind := etMinus; Inc(Position); end;
+      '*': begin TokenKind := etMultiply; Inc(Position); end;
       '.': begin TokenKind := etDot; Inc(Position); end;
       '=', '<', '>':
         begin
@@ -2251,12 +2323,25 @@ var
     Result.RealValue := 0;
   end;
 
+  procedure NormalizeBoolean(var AValue:TExpressionValue);
+  begin
+    if FFPCSyntax and (AValue.Kind=vkInteger) and
+      ((AValue.IntegerValue=0) or (AValue.IntegerValue=1)) then
+    begin AValue.BooleanValue:=AValue.IntegerValue=1; AValue.Kind:=vkBoolean; end;
+  end;
+
   procedure RequireBoolean(var AValue: TExpressionValue);
   begin
-    if FFPCSyntax and not FStrictConditionalBoolean and (AValue.Kind=vkInteger) then
-    begin AValue.BooleanValue:=AValue.IntegerValue<>0; AValue.Kind:=vkBoolean; end;
+    NormalizeBoolean(AValue);
     if AValue.Kind <> vkBoolean then
       Fail('Expected a Boolean operand');
+  end;
+
+  procedure RequireInteger(var AValue:TExpressionValue);
+  begin
+    if FFPCSyntax and (AValue.Kind=vkBoolean) then
+    begin AValue.IntegerValue:=Ord(AValue.BooleanValue); AValue.Kind:=vkInteger; end;
+    if AValue.Kind<>vkInteger then Fail('Expected an integer operand');
   end;
 
   function AsReal(const AValue: TExpressionValue): Extended;
@@ -2269,9 +2354,25 @@ var
 
   function ParseExpression(Evaluate: Boolean): TExpressionValue; forward;
 
-  function BuiltinSize(const Identifier: string): Integer;
+  function CheckedProduct(Left,Right:Int64):Int64;
+  begin
+    if (Left=0) or (Right=0) then Exit(0);
+    if Left>0 then
+    begin
+      if Right>0 then
+      begin if Left>High(Int64) div Right then Fail('Conditional integer overflow'); end
+      else if Right<Low(Int64) div Left then Fail('Conditional integer overflow');
+    end
+    else if Right>0 then
+    begin if Left<Low(Int64) div Right then Fail('Conditional integer overflow'); end
+    else if Left<High(Int64) div Right then Fail('Conditional integer overflow');
+    Result:=Left*Right;
+  end;
+
+  function BuiltinSize(const Identifier: string): Int64;
   var
     Name: string;
+    IntrinsicIndex:Integer;
     Bits32, Bits64, WindowsTarget, ArmTarget: Boolean;
   begin
     Name := Identifier;
@@ -2288,6 +2389,12 @@ var
        (Name = 'FIXEDUINT') or (Name = 'LONGBOOL') or (Name = 'SINGLE') then Exit(4);
     if (Name = 'INT64') or (Name = 'UINT64') or (Name = 'DOUBLE') or
        (Name = 'CURRENCY') or (Name = 'COMP') then Exit(8);
+    if FFPCSyntax then
+    begin
+      if (Name='INT8') or (Name='UINT8') then Exit(1);
+      if (Name='INT16') or (Name='UINT16') then Exit(2);
+      if (Name='INT32') or (Name='UINT32') then Exit(4);
+    end;
     // Never use SizeOf from the host executable for a selected target.
     Bits32 := IsDefined('CPU32BITS') or IsDefined('WIN32') or
       IsDefined('CPUX86') or IsDefined('CPU386') or IsDefined('CPUARM32');
@@ -2314,6 +2421,13 @@ var
       if IsDefined('POSIX') and (IsDefined('CPUX64') or IsDefined('CPUX86')) then Exit(16);
       Fail('SIZEOF(EXTENDED) requires a supported target platform');
     end;
+    for IntrinsicIndex:=0 to High(FConditionalIntrinsics) do
+      if FConditionalIntrinsics[IntrinsicIndex].Name='SIZEOF('+Identifier+')' then
+      begin
+        if FConditionalIntrinsics[IntrinsicIndex].Value<0 then
+          Fail('Invalid verified SIZEOF result');
+        Exit(FConditionalIntrinsics[IntrinsicIndex].Value);
+      end;
     Fail('Unsupported SIZEOF type "' + Identifier + '"');
     Result := 0;
   end;
@@ -2342,10 +2456,16 @@ var
             Negative := TokenKind = etMinus;
             NextToken;
             Result := ParseFactor(Evaluate);
+            if not Evaluate then
+            begin Result.Kind:=vkInteger; Result.IntegerValue:=0; Exit; end;
+            if FFPCSyntax and (Result.Kind=vkBoolean) then RequireInteger(Result);
             if Result.Kind = vkBoolean then Fail('Expected a numeric operand');
             if Negative then
               if Result.Kind = vkInteger then
+              begin
+                if Result.IntegerValue=Low(Int64) then Fail('Conditional integer overflow');
                 Result.IntegerValue := -Result.IntegerValue
+              end
               else
                 Result.RealValue := -Result.RealValue;
           end;
@@ -2373,10 +2493,17 @@ var
             if Name = 'NOT' then
             begin
               Result := ParseFactor(Evaluate);
-              RequireBoolean(Result);
-              Result.BooleanValue := not Result.BooleanValue;
+              NormalizeBoolean(Result);
+              if FFPCSyntax and (Result.Kind=vkInteger) then
+                Result.IntegerValue:=not Result.IntegerValue
+              else
+              begin
+                RequireBoolean(Result);
+                Result.BooleanValue := not Result.BooleanValue;
+              end;
             end
-            else if (Name = 'DEFINED') or (Name = 'DECLARED') then
+            else if (Name = 'DEFINED') or (Name = 'DECLARED') or
+              (FFPCSyntax and (FSourceMode='macpas') and (Name='UNDEFINED')) then
             begin
               Parenthesized:=TokenKind=etOpen;
               if Parenthesized then NextToken
@@ -2390,13 +2517,39 @@ var
                 NextToken;
               end;
               if Evaluate then
-                if Name = 'DEFINED' then
-                  Result := BooleanValue(IsDefined(Identifier))
+                if (Name = 'DEFINED') or (Name='UNDEFINED') then
+                  Result := BooleanValue(IsDefined(Identifier) xor (Name='UNDEFINED'))
                 else
                 begin
                   DeclaredValue := IsDeclared(Identifier);
                   Result := BooleanValue(DeclaredValue);
                 end;
+            end
+            else if (Name='HIGH') or (Name='LOW') then
+            begin
+              if TokenKind<>etOpen then Fail('Expected "(" after '+Name);
+              NextToken;
+              if TokenKind<>etIdentifier then Fail('Expected an intrinsic identifier');
+              Identifier:=TokenText; NextToken;
+              while TokenKind=etDot do
+              begin
+                NextToken;
+                if TokenKind<>etIdentifier then Fail('Expected an identifier after "."');
+                Identifier:=Identifier+'.'+TokenText; NextToken;
+              end;
+              if TokenKind<>etClose then Fail('Expected ")" after intrinsic identifier');
+              NextToken; Result.Kind:=vkInteger;
+              if Evaluate then
+              begin
+                FoundValue:=False;
+                for ValueIndex:=0 to High(FConditionalIntrinsics) do
+                  if FConditionalIntrinsics[ValueIndex].Name=Name+'('+Identifier+')' then
+                  begin
+                    Result.IntegerValue:=FConditionalIntrinsics[ValueIndex].Value;
+                    FoundValue:=True; Break;
+                  end;
+                if not FoundValue then Fail('Missing verified conditional intrinsic '+Name+'('+Identifier+')');
+              end;
             end
             else if Name = 'SIZEOF' then
             begin
@@ -2405,7 +2558,7 @@ var
               if TokenKind <> etIdentifier then Fail('Expected a type identifier');
               Identifier := TokenText;
               NextToken;
-              if TokenKind = etDot then
+              while TokenKind = etDot do
               begin
                 NextToken;
                 if TokenKind <> etIdentifier then Fail('Expected a type identifier after "."');
@@ -2435,11 +2588,16 @@ var
               for ValueIndex:=0 to High(FConditionalValues) do
                 if FConditionalValues[ValueIndex].Name=Name then
                 begin
-                  Result.Kind:=vkInteger;
-                  Result.IntegerValue:=FConditionalValues[ValueIndex].Value;
+                  if FConditionalValues[ValueIndex].IsBoolean then
+                    Result:=BooleanValue(FConditionalValues[ValueIndex].Value<>0)
+                  else
+                  begin
+                    Result.Kind:=vkInteger;
+                    Result.IntegerValue:=FConditionalValues[ValueIndex].Value;
+                  end;
                   FoundValue:=True; Break;
                 end;
-              if not FoundValue then Fail('Unsupported constant or function "' + Name + '"');
+              if not FoundValue and Evaluate then Fail('Unsupported constant or function "' + Name + '"');
             end;
           end;
       else
@@ -2453,36 +2611,124 @@ var
   function ParseTerm(Evaluate: Boolean): TExpressionValue;
   var
     Right: TExpressionValue;
+    Operation:string; Shift:Integer; IntegerLeft, RightEvaluated:Boolean;
   begin
     Result := ParseFactor(Evaluate);
-    while (TokenKind = etIdentifier) and (TokenText = 'AND') do
+    while ((TokenKind = etIdentifier) and ((TokenText = 'AND') or
+      (FFPCSyntax and ((TokenText='SHL') or (TokenText='SHR') or (TokenText='DIV') or (TokenText='MOD'))))) or
+      (FFPCSyntax and (TokenKind=etMultiply)) do
     begin
-      RequireBoolean(Result);
+      Operation:=TokenText;
+      if Operation='AND' then NormalizeBoolean(Result);
+      IntegerLeft:=FFPCSyntax and (Result.Kind=vkInteger);
+      if (Operation='AND') and not IntegerLeft then RequireBoolean(Result);
       NextToken;
-      Right := ParseFactor(Evaluate and Result.BooleanValue);
-      RequireBoolean(Right);
-      Result.BooleanValue := Result.BooleanValue and Right.BooleanValue;
+      RightEvaluated:=Evaluate and (IntegerLeft or (Operation<>'AND') or Result.BooleanValue);
+      Right := ParseFactor(RightEvaluated);
+      if Operation<>'AND' then
+      begin
+        if Evaluate then
+        begin
+          RequireInteger(Result); RequireInteger(Right);
+          if Operation='*' then Result.IntegerValue:=CheckedProduct(Result.IntegerValue,Right.IntegerValue)
+          else if (Operation='DIV') or (Operation='MOD') then
+          begin
+            if Right.IntegerValue=0 then Fail('Conditional division by zero');
+            if (Result.IntegerValue=Low(Int64)) and (Right.IntegerValue=-1) then
+            begin
+              if Operation='DIV' then Fail('Conditional integer overflow');
+              Result.IntegerValue:=0;
+            end
+            else if Operation='DIV' then Result.IntegerValue:=Result.IntegerValue div Right.IntegerValue
+            else Result.IntegerValue:=Result.IntegerValue mod Right.IntegerValue;
+          end
+          else
+          begin
+            if (Right.IntegerValue<0) or (Right.IntegerValue>63) then Fail('Shift count must be between 0 and 63');
+            Shift:=Integer(Right.IntegerValue);
+            if Result.IntegerValue<0 then Fail('Negative conditional shifts require explicit compiler results');
+            if (Operation='SHL') and (Result.IntegerValue>(High(Int64) shr Shift)) then Fail('Conditional shift overflow');
+            if Operation='SHL' then Result.IntegerValue:=Result.IntegerValue shl Shift
+            else Result.IntegerValue:=Result.IntegerValue shr Shift;
+          end;
+        end;
+        Result.Kind:=vkInteger;
+      end
+      else if IntegerLeft then
+      begin
+        if Evaluate then
+        begin
+          RequireInteger(Right);
+          Result.IntegerValue:=Result.IntegerValue and Right.IntegerValue;
+        end;
+      end
+      else
+      begin
+        if RightEvaluated then RequireBoolean(Right) else Right:=BooleanValue(False);
+        Result.BooleanValue := Result.BooleanValue and Right.BooleanValue;
+      end;
     end;
   end;
 
   function ParseSimpleExpression(Evaluate: Boolean): TExpressionValue;
   var
     Right: TExpressionValue;
-    IsOr: Boolean;
+    IsOr, IntegerLeft, RightEvaluated: Boolean;
+    Operation:string;
   begin
     Result := ParseTerm(Evaluate);
-    while (TokenKind = etIdentifier) and
-      ((TokenText = 'OR') or (TokenText = 'XOR')) do
+    while ((TokenKind = etIdentifier) and ((TokenText = 'OR') or (TokenText = 'XOR'))) or
+      (FFPCSyntax and (TokenKind in [etPlus,etMinus])) do
     begin
-      RequireBoolean(Result);
+      Operation:=TokenText;
+      if TokenKind in [etPlus,etMinus] then
+      begin
+        NextToken; Right:=ParseTerm(Evaluate);
+        if Evaluate then
+        begin
+          RequireInteger(Result); RequireInteger(Right);
+          if Operation='+' then
+          begin
+            if Right.IntegerValue>0 then
+            begin if Result.IntegerValue>High(Int64)-Right.IntegerValue then Fail('Conditional integer overflow'); end
+            else if Right.IntegerValue<0 then
+            begin if Result.IntegerValue<Low(Int64)-Right.IntegerValue then Fail('Conditional integer overflow'); end;
+            Result.IntegerValue:=Result.IntegerValue+Right.IntegerValue;
+          end
+          else
+          begin
+            if Right.IntegerValue>0 then
+            begin if Result.IntegerValue<Low(Int64)+Right.IntegerValue then Fail('Conditional integer overflow'); end
+            else if Right.IntegerValue<0 then
+            begin if Result.IntegerValue>High(Int64)+Right.IntegerValue then Fail('Conditional integer overflow'); end;
+            Result.IntegerValue:=Result.IntegerValue-Right.IntegerValue;
+          end;
+        end;
+        Result.Kind:=vkInteger;
+        Continue;
+      end;
+      NormalizeBoolean(Result);
+      IntegerLeft:=FFPCSyntax and (Result.Kind=vkInteger);
+      if not IntegerLeft then RequireBoolean(Result);
       IsOr := TokenText = 'OR';
       NextToken;
-      Right := ParseTerm(Evaluate and (not IsOr or not Result.BooleanValue));
-      RequireBoolean(Right);
-      if IsOr then
-        Result.BooleanValue := Result.BooleanValue or Right.BooleanValue
+      RightEvaluated:=Evaluate and (IntegerLeft or not IsOr or not Result.BooleanValue);
+      Right := ParseTerm(RightEvaluated);
+      if IntegerLeft then
+      begin
+        if Evaluate then
+        begin
+          RequireInteger(Right);
+          if IsOr then Result.IntegerValue:=Result.IntegerValue or Right.IntegerValue
+          else Result.IntegerValue:=Result.IntegerValue xor Right.IntegerValue;
+        end;
+      end
       else
-        Result.BooleanValue := Result.BooleanValue xor Right.BooleanValue;
+      begin
+        if RightEvaluated then RequireBoolean(Right) else Right:=BooleanValue(False);
+        if IsOr then Result.BooleanValue := Result.BooleanValue or Right.BooleanValue
+        else Result.BooleanValue := Result.BooleanValue xor Right.BooleanValue;
+      end;
     end;
   end;
 
@@ -2500,6 +2746,10 @@ var
       Oper := TokenText;
       NextToken;
       Right := ParseSimpleExpression(Evaluate);
+      if not Evaluate then Exit(BooleanValue(False));
+      if FFPCSyntax and (Result.Kind in [vkBoolean,vkInteger]) and
+        (Right.Kind in [vkBoolean,vkInteger]) and (Result.Kind<>Right.Kind) then
+      begin RequireInteger(Result); RequireInteger(Right); end;
       if (Result.Kind = vkBoolean) <> (Right.Kind = vkBoolean) then
         Fail('Incompatible comparison operands');
       Comparison := 0;
@@ -2824,6 +3074,9 @@ end;
 
 procedure TmwBasePasLex.PointProc;
 begin
+  if FFPCSyntax and (FSourceMode='macpas') and (FBuffer.Run>=2) and
+    (FBuffer.Buf[FBuffer.Run-1]='.') and (FBuffer.Buf[FBuffer.Run-2]='.') then
+  begin Inc(FBuffer.Run); FTokenID:=ptPoint; Exit; end;
   case FBuffer.Buf[FBuffer.Run + 1] of
     '.':
       begin
@@ -2863,6 +3116,12 @@ procedure TmwBasePasLex.RemoveDefine(const ADefine: string);
 var
   i: Integer;
 begin
+  for i:=High(FConditionalValues) downto 0 do
+    if FConditionalValues[i].SourceDefined and SameText(FConditionalValues[i].Name,ADefine) then
+    begin
+      FConditionalValues[i]:=FConditionalValues[High(FConditionalValues)];
+      SetLength(FConditionalValues,Length(FConditionalValues)-1);
+    end;
   for i:=High(FTextMacros) downto 0 do
     if SameText(FTextMacros[i].Name,ADefine) then
     begin

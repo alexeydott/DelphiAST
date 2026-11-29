@@ -27,6 +27,33 @@ values cannot be overridden. The parser never guesses environment or clock value
 Numeric conditional operands remain separate; macros do not implement a general
 compiler-expression or type-layout evaluator.
 
+## Verified conditional results
+
+The optional final `AConditionalIntrinsics` context argument, or lexer
+`SetConditionalIntrinsics`, accepts copied entries such as
+`['HIGH(TExternal)=31', 'LOW(UnitScope.TExternal)=0', 'SIZEOF(TExternal)=8']`.
+Only HIGH/LOW/SIZEOF of an identifier or qualified identifier are accepted, with
+signed 64-bit results and nonnegative SIZEOF values. Duplicate/malformed entries,
+unsupported operations and out-of-range values are rejected. Missing results are
+diagnostic when evaluated; short-circuited operands do not request semantic facts.
+
+Use results verified by the actual source compiler with matching target, defines,
+packing and type declarations. Facts must remain valid throughout that input;
+this catalog does not implement local type binding, shadowing or arbitrary layout
+inference. Known built-in SIZEOF names retain the selected-target model. Keep
+compiler evidence and actual profiles private. The Windows memory profiler's
+schema 1 loader also consumes this optional catalog.
+
+FPC integer conditionals support checked Int64 addition, subtraction,
+multiplication, DIV/MOD, bitwise NOT/AND/OR/XOR and bounded nonnegative shifts.
+Overflow, division by zero and unsupported negative shifts diagnose explicitly.
+The FPC preprocessor treats 0/1 as Boolean operands in logical operations:
+`NOT 1` is false, and a short-circuited operand is not evaluated. Other integer
+operands retain bitwise semantics; final conditions require Boolean or 0/1 values.
+SETC preserves Boolean versus integer values, participates in
+DEFINED/IFDEF, and removes source bindings on UNDEF/ClearDefines. Injected numeric
+context facts remain separate from these source-defined bindings.
+
 ## Syntax
 
 Opt-in grammar covers constref, generic declarations/specialize references,
@@ -40,11 +67,16 @@ preserve nested generic closings. Enum `:=` values, assembler clobber lists and
 unit properties are supported; legality, types and target availability remain
 compiler checks. MacPas adds IFC/ELIFC/ELSEC/ENDC and SETC integer literals, scalar
 copies and Boolean expressions. Unsupported expressions stay diagnostic.
+MacPas also accepts UNDEFINED guards, ordinary `property`/`Class`/`out` parameter
+names, terminal `...` parameters and `cblock` reference-to-procedure qualifiers.
+Ellipses preserve three physical dots even immediately before a closing parenthesis.
+Typed constants retain linkage modifiers, `specialize` works in expression/cast
+positions, and routine qualifier groups can be interleaved with bracket directives.
 Finalization-only units are also repaired in the default Delphi grammar.
 
 ## Declaration-presence context
 
-The optional final `ATrackDeclarations=True` context argument, or
+The optional `ATrackDeclarations=True` context argument, or
 `Builder.TrackDeclarations`, tracks encountered type/constant/variable/field/
 parameter and unqualified routine names within a run. Local/parameter scopes end
 before processing enclosing directives; prototypes, forward/external declarations

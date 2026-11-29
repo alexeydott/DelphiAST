@@ -297,3 +297,25 @@ that triggers a compiler internal error. Source reads and binary metadata reads
 retain UTF-8 bytes on Windows without an implicit ANSI-codepage conversion.
 These changes preserve the library's Delphi parsing contract and do not install
 a source-compiler replacement-macro or dialect emulation layer.
+
+### Explicit profiles and conditional switches
+
+Local context extensions retain the original constructor defaults while accepting
+optional exact-defines mode, compiler switch snapshots and integer conditional
+operands. Arrays are copied at ownership boundaries; each builder owns its mutable
+conditional state, and lookahead clones it without mutating the main lexer.
+Integer operands are validated and cannot shadow built-ins. They do not expand
+replacement macros, include substitutions or arbitrary type layouts.
+
+IFOPT now evaluates the known option state. Snapshots encode `R+`, `R-`, or `A?`
+when neither sign is true. Unknown states diagnose missing context. Legacy
+standalone initialization uses compile-time host option probes; consumers with a
+selected compiler replace them with its measured states. Source Boolean directives,
+known ON/OFF aliases and PUSH/POP operate only in active branches and survive
+include/lookahead traversal. Non-Boolean options remain distinct from false.
+
+`TPasParserContext.ApplyTo` is virtual so consumers can install a declaration
+resolver using the existing lexer callback. Contexts remain caller-owned and must
+outlive their builders. Exact profiles remove implicit version defines; parsing
+still targets the supported Delphi grammar and does not infer missing compiler
+semantics or manufacture declarations.

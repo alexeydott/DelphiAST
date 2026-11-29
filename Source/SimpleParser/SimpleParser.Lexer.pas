@@ -1,4 +1,4 @@
-﻿{-----------------------------------------------------------------------------
+{-----------------------------------------------------------------------------
 The contents of this file are subject to the Mozilla Public License Version
 1.1 (the "License"); you may not use this file except in compliance with the
 License. You may obtain a copy of the License at
@@ -71,6 +71,10 @@ var
   mHashTable: array[#0..#127] of Integer;
 
 type
+  TConditionalInteger = record
+    Name: string;
+    Value: Int64;
+  end;
   TmwBasePasLex = class;
   TDirectiveEvent = procedure(Sender: TmwBasePasLex) of object;
   TSourceBoundaryKind = (sbInclude, sbEnter, sbLeave, sbResume);
@@ -105,6 +109,10 @@ type
   TmwBasePasLex = class(TObject)
   private
     FCommentState: TCommentState;
+    FConditionalValues: TArray<TConditionalInteger>;
+    // 0 unknown, 1 disabled, 2 enabled, 3 not a Boolean option (both IFOPT signs false).
+    FCompilerSwitches: array[0..25] of Byte;
+    FSwitchStack: TArray<TBytes>;
     FTargetCompilerVersion: Double;
     FTargetRTLVersion: Double;
     FProcTable: array[#0..#127] of procedure of object;
@@ -314,6 +322,8 @@ type
     function IsIdentifiers(AChar: Char): Boolean; inline;
     function HashValue(AChar: Char): Integer; inline;
     function EvaluateComparison(AValue1: Extended; const AOper: String; AValue2: Extended): Boolean;
+    procedure ApplySwitchDirective(const Text: string);
+    function EvaluateIfOpt(const Text: string): Boolean;
     procedure SetTargetCompilerVersion(Value: Double);
     procedure SetTargetRTLVersion(Value: Double);
     procedure IncludeFile;
@@ -347,6 +357,8 @@ type
     procedure RemoveDefine(const ADefine: string);
     function IsDefined(const ADefine: string): Boolean;
     function IsDeclared(const ADefine: string): Boolean;
+    procedure SetConditionalValues(const Values: TArray<string>);
+    procedure SetCompilerSwitches(const Switches: TArray<string>);
     procedure ClearDefines;
     procedure InitDefinesDefinedByCompiler;
     procedure InitDefinesForCompilerVersion(AVersion: Double);
@@ -467,6 +479,108 @@ begin
   FDefineStack := 0;
 end;
 
+procedure TmwBasePasLex.SetConditionalValues(const Values: TArray<string>);
+var Value, Name: string; I, J, N: Integer; Number: Int64;
+begin
+  FConditionalValues:=nil;
+  for Value in Values do
+  begin
+    I:=Pos('=',Value); Name:=UpperCase(Trim(Copy(Value,1,I-1)));
+    if (I=0) or (Name='') or not TryStrToInt64(Trim(Copy(Value,I+1,MaxInt)),Number) then
+      raise EArgumentException.Create('Conditional values require NAME=integer');
+    for J:=1 to Length(Name) do
+      if not (Name[J] in ['A'..'Z','_','0'..'9']) or ((J=1) and (Name[J] in ['0'..'9'])) then
+        raise EArgumentException.Create('Invalid conditional value identifier');
+    if (Name='TRUE') or (Name='FALSE') or (Name='COMPILERVERSION') or
+      (Name='RTLVERSION') or (Name='DEFINED') or (Name='DECLARED') or (Name='SIZEOF') or
+      (Name='NOT') or (Name='AND') or (Name='OR') or (Name='XOR') then
+      raise EArgumentException.Create('Conditional value shadows a built-in: '+Name);
+    for J:=0 to High(FConditionalValues) do
+      if FConditionalValues[J].Name=Name then
+        raise EArgumentException.Create('Duplicate conditional value: '+Name);
+    N:=Length(FConditionalValues); SetLength(FConditionalValues,N+1);
+    FConditionalValues[N].Name:=Name; FConditionalValues[N].Value:=Number;
+  end;
+end;
+
+procedure TmwBasePasLex.SetCompilerSwitches(const Switches: TArray<string>);
+var Value: string;
+begin
+  FillChar(FCompilerSwitches,SizeOf(FCompilerSwitches),0);
+  FSwitchStack:=nil;
+  for Value in Switches do
+  begin
+    if (Length(Value)<>2) or not (UpCase(Value[1]) in ['A'..'Z']) or
+      not (Value[2] in ['+','-','?']) then
+      raise EArgumentException.Create('Compiler switches require a letter and +, - or ?');
+    if Value[2]='?' then FCompilerSwitches[Ord(UpCase(Value[1]))-Ord('A')]:=3
+    else ApplySwitchDirective(Value);
+  end;
+end;
+
+procedure TmwBasePasLex.ApplySwitchDirective(const Text: string);
+var Value, Name, Setting: string; I, N: Integer; Snapshot: TBytes;
+begin
+  Value:=UpperCase(Trim(Text));
+  if Value='PUSH' then
+  begin
+    SetLength(Snapshot,26);
+    Move(FCompilerSwitches[0],Snapshot[0],26);
+    N:=Length(FSwitchStack); SetLength(FSwitchStack,N+1); FSwitchStack[N]:=Snapshot;
+    Exit;
+  end;
+  if Value='POP' then
+  begin
+    N:=Length(FSwitchStack);
+    if N=0 then raise EConditionalExpressionError.Create('Compiler switch POP without PUSH');
+    Move(FSwitchStack[N-1][0],FCompilerSwitches[0],26);
+    SetLength(FSwitchStack,N-1); Exit;
+  end;
+  // Only known Boolean aliases alter IFOPT state; numeric layout directives do not.
+  I:=Pos(' ',Value);
+  if I>0 then
+  begin
+    Name:=Copy(Value,1,I-1); Setting:=Trim(Copy(Value,I+1,MaxInt));
+    if Name='RANGECHECKS' then Value:='R'
+    else if Name='OVERFLOWCHECKS' then Value:='Q'
+    else if Name='OPTIMIZATION' then Value:='O'
+    else if Name='ASSERTIONS' then Value:='C'
+    else if Name='BOOLEVAL' then Value:='B'
+    else if Name='IOCHECKS' then Value:='I'
+    else if Name='LONGSTRINGS' then Value:='H'
+    else if Name='TYPEDADDRESS' then Value:='T'
+    else if Name='WRITEABLECONST' then Value:='J'
+    else if Name='STACKFRAMES' then Value:='W'
+    else Exit;
+    if Setting='ON' then Value:=Value+'+'
+    else if Setting='OFF' then Value:=Value+'-' else Exit;
+  end;
+  while Value<>'' do
+  begin
+    if (Length(Value)<2) or not (Value[1] in ['A'..'Z']) or
+      not (Value[2] in ['+','-']) then Exit;
+    I:=Ord(Value[1])-Ord('A');
+    if FCompilerSwitches[I]<>3 then
+      if Value[2]='+' then FCompilerSwitches[I]:=2 else FCompilerSwitches[I]:=1;
+    Delete(Value,1,2); Value:=Trim(Value);
+    if Value='' then Exit;
+    if Value[1]<>',' then Exit;
+    Delete(Value,1,1); Value:=Trim(Value);
+  end;
+end;
+
+function TmwBasePasLex.EvaluateIfOpt(const Text: string): Boolean;
+var Value: string; State: Byte;
+begin
+  Value:=UpperCase(Trim(Text));
+  if (Length(Value)<>2) or not (Value[1] in ['A'..'Z']) or
+    not (Value[2] in ['+','-']) then
+    raise EConditionalExpressionError.Create('IFOPT requires a letter and + or -');
+  State:=FCompilerSwitches[Ord(Value[1])-Ord('A')];
+  if State=0 then raise EConditionalExpressionError.Create('IFOPT requires compiler switch context: '+Value[1]);
+  Result:=(State<>3) and ((State=2)=(Value[2]='+'));
+end;
+
 procedure TmwBasePasLex.ClearDefines;
 begin
   ResetConditionalStack;
@@ -479,6 +593,9 @@ var
 begin
   ClearDefines;
   FDefines := Copy(ALexer.FDefines);
+  FConditionalValues := Copy(ALexer.FConditionalValues);
+  FCompilerSwitches := ALexer.FCompilerSwitches;
+  FSwitchStack := Copy(ALexer.FSwitchStack);
   FTargetCompilerVersion := ALexer.FTargetCompilerVersion;
   FTargetRTLVersion := ALexer.FTargetRTLVersion;
   FUseDefines := ALexer.FUseDefines;
@@ -1667,8 +1784,11 @@ begin
 
   case FTokenID of
     ptCompDirect:
-      if Assigned(FOnCompDirect) then
-        FOnCompDirect(Self);
+      begin
+        if FUseDefines and (FDefineStack=0) then
+          ApplySwitchDirective(Copy(GetCompilerDirective,2,MaxInt));
+        if Assigned(FOnCompDirect) then FOnCompDirect(Self);
+      end;
     ptDefineDirect:
       begin
         if FUseDefines and (FDefineStack = 0) then
@@ -1718,7 +1838,8 @@ begin
     ptIfOptDirect:
       begin
         if FUseDefines then
-          EnterDefineBlock(False);
+          if FDefineStack=0 then EnterDefineBlock(EvaluateIfOpt(DirectiveParam))
+          else EnterDefineBlock(False);
         if Assigned(FOnIfOptDirect) then
           FOnIfOptDirect(Self);
       end;
@@ -1959,7 +2080,8 @@ var
   function ParseFactor(Evaluate: Boolean): TExpressionValue;
   var
     Name, Identifier: string;
-    Negative, DeclaredValue: Boolean;
+    Negative, DeclaredValue, FoundValue: Boolean;
+    ValueIndex: Integer;
   begin
     Inc(Depth);
     try
@@ -2063,7 +2185,17 @@ var
                 Result.RealValue := FTargetRTLVersion;
             end
             else
-              Fail('Unsupported constant or function "' + Name + '"');
+            begin
+              FoundValue:=False;
+              for ValueIndex:=0 to High(FConditionalValues) do
+                if FConditionalValues[ValueIndex].Name=Name then
+                begin
+                  Result.Kind:=vkInteger;
+                  Result.IntegerValue:=FConditionalValues[ValueIndex].Value;
+                  FoundValue:=True; Break;
+                end;
+              if not FoundValue then Fail('Unsupported constant or function "' + Name + '"');
+            end;
           end;
       else
         Fail('Expected an operand');
@@ -3221,6 +3353,34 @@ end;
 
 procedure TmwBasePasLex.InitDefinesDefinedByCompiler;
 begin
+  // Legacy standalone parsing follows the compiler that built the lexer.
+  // Explicit contexts replace this complete state with the selected toolchain snapshot.
+  FCompilerSwitches[0]:={$IFOPT A+}2{$ELSE}{$IFOPT A-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[1]:={$IFOPT B+}2{$ELSE}{$IFOPT B-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[2]:={$IFOPT C+}2{$ELSE}{$IFOPT C-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[3]:={$IFOPT D+}2{$ELSE}{$IFOPT D-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[4]:={$IFOPT E+}2{$ELSE}{$IFOPT E-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[5]:={$IFOPT F+}2{$ELSE}{$IFOPT F-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[6]:={$IFOPT G+}2{$ELSE}{$IFOPT G-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[7]:={$IFOPT H+}2{$ELSE}{$IFOPT H-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[8]:={$IFOPT I+}2{$ELSE}{$IFOPT I-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[9]:={$IFOPT J+}2{$ELSE}{$IFOPT J-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[10]:={$IFOPT K+}2{$ELSE}{$IFOPT K-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[11]:={$IFOPT L+}2{$ELSE}{$IFOPT L-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[12]:={$IFOPT M+}2{$ELSE}{$IFOPT M-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[13]:={$IFOPT N+}2{$ELSE}{$IFOPT N-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[14]:={$IFOPT O+}2{$ELSE}{$IFOPT O-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[15]:={$IFOPT P+}2{$ELSE}{$IFOPT P-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[16]:={$IFOPT Q+}2{$ELSE}{$IFOPT Q-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[17]:={$IFOPT R+}2{$ELSE}{$IFOPT R-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[18]:={$IFOPT S+}2{$ELSE}{$IFOPT S-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[19]:={$IFOPT T+}2{$ELSE}{$IFOPT T-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[20]:={$IFOPT U+}2{$ELSE}{$IFOPT U-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[21]:={$IFOPT V+}2{$ELSE}{$IFOPT V-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[22]:={$IFOPT W+}2{$ELSE}{$IFOPT W-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[23]:={$IFOPT X+}2{$ELSE}{$IFOPT X-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[24]:={$IFOPT Y+}2{$ELSE}{$IFOPT Y-}1{$ELSE}3{$ENDIF}{$ENDIF};
+  FCompilerSwitches[25]:={$IFOPT Z+}2{$ELSE}{$IFOPT Z-}1{$ELSE}3{$ENDIF}{$ENDIF};
   FTargetCompilerVersion := CompilerVersion;
   FTargetRTLVersion := RTLVersion;
   //Set up the defines that are defined by the compiler

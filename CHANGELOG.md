@@ -4,6 +4,12 @@
 
 ### Added
 
+- Exact opt-in compiler profiles, copied integer conditional operands and compiler
+  switch snapshots; virtual context application supports specialized scoped resolvers.
+- Anonymous context validation: 76 inputs, 11 complete ASTs, 53,921 consumer records;
+  isolated index/FTS checks and 32 valid searches pass. All 181 headless tests pass
+  per Delphi Win32/Win64 and Windows FPC build; private source details stay local.
+
 - Anonymous context triage for 774 unresolved inputs: 14 now produce AST symbols;
   760 remain classified by dialect, required context or input validity. A full
   72,304-input repeat completes without audit process crashes/timeouts or internal
@@ -43,6 +49,12 @@
 - `.vsdcache` exclusions for Delphi language-tooling caches.
 
 ### Fixed
+
+- Evaluate IFOPT from actual option state instead of always choosing false;
+  distinguish non-Boolean options from disabled and unknown states.
+- Preserve conditional constants and option stacks in lookahead; apply active
+  Boolean directives and PUSH/POP without leaking changes from inactive branches.
+- Allow a supplied source compiler profile without implicit Delphi version defines.
 
 - Keep `Reference` as a type identifier unless followed by `to`; treat predefined
   `AnsiString`/`UnicodeString` aliases as ordinary identifiers where allowed.

@@ -49,6 +49,14 @@ Complex source-frame finalization avoids an FPC inliner compiler failure.
 These portability repairs do not imply support for every FPC syntax extension,
 replacement macro, language mode or source compiler context.
 
+Immutable parser contexts can opt out of automatic Delphi version defines and
+supply copied compiler-switch states and verified integer conditional operands.
+`$IFOPT` distinguishes on/off, a known non-Boolean option (both signs false), and
+unknown context. Boolean directives and PUSH/POP update active state; include
+processing and lookahead preserve it. Unknown states remain diagnostic.
+`ApplyTo` is virtual for consumers that install a scoped declaration resolver.
+See [the context contract](UPSTREAM.md#explicit-profiles-and-conditional-switches).
+
 Conditional `SizeOf` expressions use selected-target built-in type sizes.
 Unsupported layouts remain diagnostic, and include nesting is bounded even
 when conditional processing is disabled. See the conditional-compilation
@@ -120,6 +128,15 @@ The anonymous headless suite passes **175** checks under Delphi Win32, Delphi
 Win64 and FPC 3.3.1 on Windows. A deterministic grammar/mutation run checks
 **2,544** cases with each of the Delphi and FPC host builds, without unexpected
 failures. Original corpus hashes remain unchanged; detailed evidence stays local.
+
+A subsequent context-focused check configured **76** inputs individually.
+**11** produced complete ASTs containing **53,921** extracted consumer records;
+**65** retain explicit fallback for unavailable dependencies, source compiler
+preprocessing, unsupported dialects or invalid input. All 76 isolated indexes
+match AST counts and pass SQLite/FTS integrity; 32 valid identifier lookups pass.
+These are consumer extraction results under explicit profiles, not complete
+compatibility with another compiler's language or preprocessor. The current
+headless suite passes **181** tests per Delphi Win32/Win64 and FPC Windows build.
 
 In an independent anonymous **100,000-element typed-constant** example, peak
 working set fell from approximately **135 MB to 89 MB (34%)**, and sampled

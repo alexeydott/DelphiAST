@@ -272,3 +272,12 @@ grammar with object visibility boundaries. Object methods and properties now
 receive distinct AST nodes; method kinds, declaration names, name selections and
 physical ranges survive extraction and graph construction. These are local
 repairs of the object entry points, confirmed against the selected compiler.
+
+The lexer reports `sealed` as an identifier with an extended token kind, matching
+other contextual modifiers. Class-modifier parsing still recognizes it; normal
+identifiers, selectors and member declarations remain valid. The directive entry
+point also accepts the former token kind for custom lexer compatibility.
+Typed empty record initializers use `ntRecordConstant` without an operand tree.
+Empty untyped/grouped expressions still fail, and declared-type compatibility
+remains a compiler-semantic concern. These local repairs preserve full body
+coverage under the stricter identifier/expression checks.

@@ -58,6 +58,11 @@ With DelphiAST you can take real Delphi code and get an abstract syntax tree. On
 FreePascal and Lazarus can compile the library. Parsing targets Delphi grammar;
 other Pascal dialects require explicit grammar support and a matching context.
 
+`sealed` is an identifier outside its class-modifier position, preserving member
+access, variable names and declaration parsing. Empty typed record initializers
+`()` have a record-constant node; empty grouped expressions remain invalid.
+Declared-type compatibility is a compiler-semantic check.
+
 #### Memory improvements
 
 - Short token/name strings are reused in a bounded, builder-owned pool reset for

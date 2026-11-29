@@ -36,6 +36,10 @@
 
 ### Fixed
 
+- Treat `sealed` as a contextual identifier while retaining the class modifier;
+  preserve complete implementation parsing at qualified member uses.
+- Represent empty typed record initializers separately from empty expressions,
+  retaining strict expression checks and leaving type compatibility to the compiler.
 - Parse constants, nested types and class members in old-style objects, and preserve object
   method/property AST nodes, declaration-name selections and physical ranges.
 - Preserve writable predefined-string casts, namespace-qualified string types

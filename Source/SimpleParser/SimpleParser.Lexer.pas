@@ -824,7 +824,7 @@ function TmwBasePasLex.Func46: TptTokenKind;
 begin
   Result := ptIdentifier;
   if KeyComp('PChar') then FExID := ptPChar else
-    if KeyComp('Sealed') then Result := ptSealed;
+    if KeyComp('Sealed') then FExID := ptSealed;
 end;
 
 function TmwBasePasLex.Func47: TptTokenKind;

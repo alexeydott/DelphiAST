@@ -280,8 +280,38 @@ begin
   finally Root.Free; end;
 end;
 
+procedure TestContextualSealed;
+var Root: TSyntaxNode;
+begin
+  Root:=ParseSource('program Example; type TExample=record Sealed:Boolean; end; '+
+    'TClosed=class sealed end; TValues=class public const Sealed=1; end; '+
+    'TShared=class class var Sealed:Integer; end; var Value:TExample; Sealed:Integer; '+
+    'begin Value.Sealed:=True; Sealed:=1; end.');
+  try
+    AssertEquals(2,CountDescendants(Root,ntAssign),'Contextual names retain implementation');
+    AssertEquals(4,CountDescendants(Root,ntTypeDecl),'Sealed class modifier still parses');
+    AssertEquals(2,CountDescendants(Root,ntField),'Contextual field declarations retained');
+    AssertEquals(1,CountDescendants(Root,ntConstant),'Contextual member constant retained');
+  finally Root.Free; end;
+end;
+
+procedure TestEmptyTypedRecordInitializer;
+var Root, CopyRoot: TSyntaxNode;
+begin
+  Root:=ParseSource('program Example; type TEmpty=record end; '+
+    'const Value:TEmpty=(); begin end.');
+  try
+    AssertEquals(1,CountDescendants(Root,ntRecordConstant),'Empty typed record has an initializer node');
+    CopyRoot:=Root.Clone;
+    try AssertEquals(1,CountDescendants(CopyRoot,ntRecordConstant));
+    finally CopyRoot.Free; end;
+  finally Root.Free; end;
+end;
+
 procedure RunFragmentTests;
 begin
+  RunTest('Grammar.EmptyTypedRecordInitializer', TestEmptyTypedRecordInitializer);
+  RunTest('Grammar.ContextualSealed', TestContextualSealed);
   RunTest('Grammar.ObjectConstantsNestedTypes', TestObjectConstantsAndNestedTypes);
   RunTest('Fragments.DeclarationsPhysicalUtf16', TestDeclarationsAndPhysicalRanges);
   RunTest('Fragments.ImplementationsStatements', TestImplementationAndStatements);

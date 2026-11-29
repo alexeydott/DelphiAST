@@ -3872,11 +3872,15 @@ begin
   case TokenID of
     ptIdentifier: //NASTY hack because Abstract is generally an ExID, except in this case when it should be a keyword.
       begin
-        if Lexer.ExID = ptAbstract then
-          DirectiveAbstract;
-
-        if Lexer.ExID = ptHelper then
-          ClassHelper;
+        if Lexer.ExID = ptSealed then
+          DirectiveSealed
+        else
+        begin
+          if Lexer.ExID = ptAbstract then
+            DirectiveAbstract;
+          if Lexer.ExID = ptHelper then
+            ClassHelper;
+        end;
       end;
     ptSealed:
       DirectiveSealed;
@@ -4083,7 +4087,7 @@ begin
           ClassClass;
 
         NextToken;
-        while (TokenID = ptIdentifier) and (ExID = ptUnknown) do
+        while (TokenID = ptIdentifier) and (ExID in [ptUnknown, ptSealed]) do
         begin
           ClassField;
           Semicolon;
@@ -4095,7 +4099,7 @@ begin
           ClassClass;
 
         NextToken;
-        while (TokenID = ptIdentifier) and (ExID = ptUnknown) do
+        while (TokenID = ptIdentifier) and (ExID in [ptUnknown, ptSealed]) do
         begin
           ConstantDeclaration;
           Semicolon;
@@ -4460,7 +4464,7 @@ end;
 procedure TmwSimplePasPar.RecordConstant;
 begin
   Expected(ptRoundOpen);
-  RecordFieldConstant;
+  if TokenID <> ptRoundClose then RecordFieldConstant;
   while (TokenID = ptSemiColon) do
   begin
     Semicolon;
@@ -4726,6 +4730,10 @@ begin
     ptRoundOpen:
       begin
         Lexer.InitAhead;
+        // Empty typed record initializers are valid. An untyped grouped
+        // expression still requires an operand; type compatibility is semantic.
+        if Lexer.AheadTokenID = ptRoundClose then
+        begin RecordConstant; Exit; end;
         while Lexer.AheadTokenID <> ptSemiColon do
           case Lexer.AheadTokenID of
             ptAnd, ptBegin, ptCase, ptColon, ptEnd, ptElse, ptIf, ptMinus, ptNull,
@@ -5633,7 +5641,7 @@ end;
 
 procedure TmwSimplePasPar.DirectiveSealed;
 begin
-  Expected(ptSealed);
+  if TokenID = ptSealed then Expected(ptSealed) else ExpectedEx(ptSealed);
 end;
 
 procedure TmwSimplePasPar.DirectiveStatic;

@@ -1,4 +1,4 @@
-# Upstream compatibility and attribution
+﻿# Upstream compatibility and attribution
 
 This fork follows [RomanYankovsky/DelphiAST](https://github.com/RomanYankovsky/DelphiAST).
 The initial integration starts at upstream `38402535ad6018b981f08920836aac99b554cb86`
@@ -187,3 +187,13 @@ Include expansion limits the active nesting stack to 64 includes. Guarded
 re-entry and subsequent independent inclusions remain supported. With conditional
 processing disabled, recursive active includes are rejected explicitly; include
 guards cannot terminate recursion in that mode.
+
+### Iterative directive scanning
+
+Directive callbacks and include boundaries drain token-advance requests in the
+outer lexer loop. Long adjacent runs of link, resource and conditional directives
+therefore do not grow the call stack with the number of directives. Active-branch
+filtering, directive AST nodes and subsequent implementation declarations are
+preserved. Requests made inside a directive callback take effect when that
+callback returns; callbacks should not inspect the next token before returning.
+This is a local correction to the integrated directive handling.

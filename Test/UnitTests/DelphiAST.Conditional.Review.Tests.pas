@@ -10,7 +10,7 @@ implementation
 
 uses
   SysUtils, Classes, SimpleParser.Lexer, SimpleParser.Lexer.Types,
-  DelphiAST, DelphiAST.Classes, DelphiAST.TestSupport, DelphiAST.TestFramework;
+  DelphiAST, DelphiAST.Classes, DelphiAST.Consts, DelphiAST.TestSupport, DelphiAST.TestFramework;
 
 type
   TDeclarationScope = class
@@ -563,8 +563,34 @@ begin
   end;
 end;
 
+procedure TestLongDirectiveRun;
+var
+  Source: TStringList;
+  Root, Impl: TSyntaxNode;
+  I: Integer;
+begin
+  Source := TStringList.Create;
+  try
+    Source.Add('unit DirectiveRun; interface implementation');
+    for I := 1 to 12000 do
+    begin
+      Source.Add('{$DEFINE ACTIVE} {$IFDEF ACTIVE} {$L object' + IntToStr(I) + '.obj} {$ENDIF}');
+      Source.Add('(*$UNDEF ACTIVE*) {$IFDEF ACTIVE} {$L hidden.obj} {$ENDIF}');
+    end;
+    Source.Add('procedure LastRoutine; begin end; end.');
+    Root := ParseSource(Source.Text);
+    try
+      Impl := FindDescendant(Root, ntImplementation);
+      AssertNotNil(Impl, 'Implementation after directive run');
+      AssertEquals(12000, CountDescendants(Impl, ntCompilerDirective), 'Each active link directive occurs once');
+      AssertEquals(1, CountDescendants(Impl, ntMethod), 'Routine following directives');
+    finally Root.Free; end;
+  finally Source.Free; end;
+end;
+
 procedure RunConditionalReviewTests;
 begin
+  RunTest('Conditional.LongDirectiveRun', TestLongDirectiveRun);
   RunTest('Conditional.StreamSourceFileName', TestStreamSourceFileName);
   RunTest('Conditional.BooleanPrecedence', TestBooleanPrecedence);
   RunTest('Conditional.NumericComparisons', TestNumericComparisons);

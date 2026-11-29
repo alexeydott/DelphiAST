@@ -1,4 +1,4 @@
-[![](https://tokei.rs/b1/github/RomanYankovsky/DelphiAST?category=lines)](https://github.com/RomanYankovsky/DelphiAST) [![](https://tokei.rs/b1/github/RomanYankovsky/DelphiAST?category=code)](https://github.com/RomanYankovsky/DelphiAST) [![](https://tokei.rs/b1/github/RomanYankovsky/DelphiAST?category=files)](https://github.com/RomanYankovsky/DelphiAST)
+﻿[![](https://tokei.rs/b1/github/RomanYankovsky/DelphiAST?category=lines)](https://github.com/RomanYankovsky/DelphiAST) [![](https://tokei.rs/b1/github/RomanYankovsky/DelphiAST?category=code)](https://github.com/RomanYankovsky/DelphiAST) [![](https://tokei.rs/b1/github/RomanYankovsky/DelphiAST?category=files)](https://github.com/RomanYankovsky/DelphiAST)
 
 ### Abstract Syntax Tree Builder for Delphi
 
@@ -116,6 +116,13 @@ end.
   </IMPLEMENTATION>
 </UNIT>
 ```
+
+#### Directive scanning
+
+Consecutive compiler directives use an iterative scan, including conditional
+branches and include boundaries. Directive callbacks can request advancement;
+the outer scan performs that advancement after the callback returns. This keeps
+large generated declaration units from exhausting the stack on directive runs.
 
 #### Copyright
 Copyright (c) 2014-2020 Roman Yankovsky (roman@yankovsky.me) et al

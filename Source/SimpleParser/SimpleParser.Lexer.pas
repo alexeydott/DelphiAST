@@ -121,6 +121,11 @@ type
     FTokenID: TptTokenKind;
     FExID: TptTokenKind;
     FOnMessage: TMessageEvent;
+    // Directive callbacks may request the next token. Drain those requests in
+    // the outer scan instead of nesting one scanner frame per directive.
+    FAdvancing: Boolean;
+    FAdvanceRequested: Boolean;
+    FSkipRequested: (skNone, skJunk, skAssemblyJunk, skSpace);
     FOnCompDirect: TDirectiveEvent;
     FOnElseDirect: TDirectiveEvent;
     FOnEndIfDirect: TDirectiveEvent;
@@ -2792,14 +2797,36 @@ end;
 
 procedure TmwBasePasLex.Next;
 begin
-  FExID := ptUnKnown;
-  FTokenPos := FBuffer.Run;
-  FTokenLine := FBuffer.LineNumber;
-  FTokenLinePos := FBuffer.LinePos;
-  case FCommentState of
-    csNo: DoProcTable(FBuffer.Buf[FBuffer.Run]);
-    csBor: BorProc;
-    csAnsi: AnsiProc;
+  if FAdvancing then
+  begin
+    FAdvanceRequested := True;
+    Exit;
+  end;
+  FAdvancing := True;
+  FSkipRequested := skNone;
+  try
+    repeat
+      FAdvanceRequested := False;
+      FExID := ptUnKnown;
+      FTokenPos := FBuffer.Run;
+      FTokenLine := FBuffer.LineNumber;
+      FTokenLinePos := FBuffer.LinePos;
+      case FCommentState of
+        csNo: DoProcTable(FBuffer.Buf[FBuffer.Run]);
+        csBor: BorProc;
+        csAnsi: AnsiProc;
+      end;
+      if not FAdvanceRequested then
+        case FSkipRequested of
+          skJunk: FAdvanceRequested := IsJunk;
+          skAssemblyJunk: FAdvanceRequested := IsJunkAssembly;
+          skSpace: FAdvanceRequested := IsSpace;
+        end;
+    until not FAdvanceRequested;
+  finally
+    FAdvancing := False;
+    FAdvanceRequested := False;
+    FSkipRequested := skNone;
   end;
 end;
 
@@ -2832,6 +2859,12 @@ end;
 
 procedure TmwBasePasLex.NextNoJunk;
 begin
+  if FAdvancing then
+  begin
+    FSkipRequested := skJunk;
+    FAdvanceRequested := True;
+    Exit;
+  end;
   repeat
     Next;
   until not IsJunk;
@@ -2839,6 +2872,12 @@ end;
 
 procedure TmwBasePasLex.NextNoJunkAssembly;
 begin
+  if FAdvancing then
+  begin
+    FSkipRequested := skAssemblyJunk;
+    FAdvanceRequested := True;
+    Exit;
+  end;
   repeat
     Next
   until not IsJunkAssembly;
@@ -2846,6 +2885,12 @@ end;
 
 procedure TmwBasePasLex.NextNoSpace;
 begin
+  if FAdvancing then
+  begin
+    FSkipRequested := skSpace;
+    FAdvanceRequested := True;
+    Exit;
+  end;
   repeat
     Next;
   until not IsSpace;

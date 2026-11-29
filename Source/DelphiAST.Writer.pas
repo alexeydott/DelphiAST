@@ -13,10 +13,10 @@ type
   TSyntaxTreeWriter = class
   private
     class procedure NodeToXML(const Builder: TStringBuilder;
-      const Node: TSyntaxNode; Formatted: Boolean); static;
+      const Node: TSyntaxNode; Formatted, SourceRanges: Boolean); static;
   public
     class function ToXML(const Root: TSyntaxNode;
-      Formatted: Boolean = False; Header: Boolean = True): string; static;
+      Formatted: Boolean = False; Header: Boolean = True; SourceRanges: Boolean = False): string; static;
 
     {$IFNDEF FPC}
       class function ToBinary(const Root: TSyntaxNode; Stream: TStream): Boolean; static;
@@ -30,7 +30,7 @@ uses
   {$IFNDEF FPC}
     DelphiAST.Serialize.Binary,
   {$ENDIF}
-  DelphiAST.Consts;
+  DelphiAST.Consts, DelphiAST.Source;
 
 {$I SimpleParser.inc}
 {$IFDEF D18_NEWER}
@@ -40,7 +40,7 @@ uses
 { TSyntaxTreeWriter }
 
 class procedure TSyntaxTreeWriter.NodeToXML(const Builder: TStringBuilder;
-  const Node: TSyntaxNode; Formatted: Boolean);
+  const Node: TSyntaxNode; Formatted, SourceRanges: Boolean);
 
   function XMLEncode(const Data: string): string;
   var
@@ -69,14 +69,25 @@ class procedure TSyntaxTreeWriter.NodeToXML(const Builder: TStringBuilder;
     SetLength(Result, n - 1);
   end;
 
+  function SpanXML(const Tag: string; const Span: TSourceSpan; Kind: TSourceRangeKind): string;
+  begin
+    Result:='<'+Tag+' file="'+XMLEncode(Span.FileName)+
+      '" source_id="'+IntToStr(Span.SourceId)+'" kind="'+IntToStr(Ord(Kind))+
+      '" start_offset="'+IntToStr(Span.StartOffset)+'" end_offset="'+IntToStr(Span.EndOffset)+
+      '" start_line="'+IntToStr(Span.StartLine)+'" start_character="'+IntToStr(Span.StartCharacter)+
+      '" end_line="'+IntToStr(Span.EndLine)+'" end_character="'+IntToStr(Span.EndCharacter)+
+      '" start_sequence="'+IntToStr(Span.StartSequence)+'" end_sequence="'+IntToStr(Span.EndSequence)+'"/>';
+  end;
+
   procedure NodeToXMLInternal(const Node: TSyntaxNode; const Indent: string);
   var
     HasChildren: Boolean;
     NewIndent: string;
     Attr: TPair<TAttributeName, string>;
     ChildNode: TSyntaxNode;
+    Span: TSourceSpan;
   begin
-    HasChildren := Node.HasChildren;
+    HasChildren := Node.HasChildren or (SourceRanges and ((Length(Node.SourceSpans)>0) or Node.SelectionSpan.IsValid));
     if Formatted then
     begin
       NewIndent := Indent + '  ';
@@ -112,6 +123,11 @@ class procedure TSyntaxTreeWriter.NodeToXML(const Builder: TStringBuilder;
       Builder.Append('/>');
     if Formatted then
       Builder.AppendLine;
+    if SourceRanges then
+    begin
+      for Span in Node.SourceSpans do Builder.Append(SpanXML('SOURCE_SPAN',Span,Node.SourceRangeKind));
+      if Node.SelectionSpan.IsValid then Builder.Append(SpanXML('SELECTION_SPAN',Node.SelectionSpan,srToken));
+    end;
     for ChildNode in Node.ChildNodes do
       NodeToXMLInternal(ChildNode, NewIndent);
     if HasChildren then
@@ -142,13 +158,13 @@ end;
 {$ENDIF}
 
 class function TSyntaxTreeWriter.ToXML(const Root: TSyntaxNode;
-  Formatted: Boolean; Header: Boolean): string;
+  Formatted: Boolean; Header: Boolean; SourceRanges: Boolean): string;
 var
   Builder: TStringBuilder;
 begin
   Builder := TStringBuilder.Create;
   try
-    NodeToXml(Builder, Root, Formatted);
+    NodeToXml(Builder, Root, Formatted, SourceRanges);
     if Header then
       Result := '<?xml version="1.0"?>' + sLineBreak + Builder.ToString
     else

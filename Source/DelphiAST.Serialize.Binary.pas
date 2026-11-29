@@ -8,7 +8,7 @@ uses
   Classes,
   Generics.Collections,
   DelphiAST.Consts,
-  DelphiAST.Classes;
+  DelphiAST.Classes, DelphiAST.Source;
 
 type
   TNodeClass = (ntSyntax, ntCompound, ntValued, ntComment);
@@ -29,6 +29,10 @@ type
     function WriteNode(Node: TSyntaxNode): Boolean;
     function WriteNumber(Num: cardinal): Boolean;
     function WriteString(const S: string): Boolean;
+    function ReadSpan(out Span: TSourceSpan): Boolean;
+    function WriteSpan(const Span: TSourceSpan): Boolean;
+    function ReadSource(Node: TSyntaxNode): Boolean;
+    function WriteSource(Node: TSyntaxNode): Boolean;
   public
     function Read(Stream: TStream; var Root: TSyntaxNode): boolean;
     function Write(Stream: TStream; Root: TSyntaxNode): boolean;
@@ -41,7 +45,7 @@ uses
 
 const
   CSignature: AnsiString = 'DAST binary file'#26;
-  CBinaryVersion = $01000001;
+  CBinaryVersion = $01000002;
   CStringReadChunkSize = 16384;
 
 function TBinarySerializer.CheckSignature: boolean;
@@ -62,7 +66,7 @@ begin
   // Its header cannot identify the producer, so accepting it can silently
   // turn one node kind into another. Such caches must be rebuilt from source.
   Result := (FStream.Read(version, 4) = 4)
-        and (version = CBinaryVersion);
+        and ((version = CBinaryVersion) or (version = $01000001));
   FVersion := version;
 end;
 
@@ -135,6 +139,7 @@ begin
       if (not ReadNumber(num)) or (num > cardinal(High(Integer))) then Exit;
       Node.LineSeq := num;
     end;
+    if (FVersion >= $01000002) and not ReadSource(Node) then Exit;
 
     case nodeClass of
       ntCompound:
@@ -190,6 +195,71 @@ begin
       node := nil;
     end;
   end;
+end;
+
+function TBinarySerializer.ReadSpan(out Span: TSourceSpan): Boolean;
+var Values: array[0..8] of Cardinal; I: Integer;
+begin
+  Result:=False; Span:=Default(TSourceSpan);
+  if not ReadString(Span.FileName) then Exit;
+  for I:=0 to High(Values) do
+    if not ReadNumber(Values[I]) or (Values[I]>Cardinal(High(Integer))) then Exit;
+  Span.SourceId:=Values[0]; Span.StartOffset:=Values[1]; Span.EndOffset:=Values[2];
+  Span.StartLine:=Values[3]; Span.StartCharacter:=Values[4];
+  Span.EndLine:=Values[5]; Span.EndCharacter:=Values[6];
+  Span.StartSequence:=Values[7]; Span.EndSequence:=Values[8];
+  Result:=Span.IsValid;
+end;
+
+function TBinarySerializer.WriteSpan(const Span: TSourceSpan): Boolean;
+begin
+  Result:=Span.IsValid and WriteString(Span.FileName) and WriteNumber(Span.SourceId) and
+    WriteNumber(Span.StartOffset) and WriteNumber(Span.EndOffset) and
+    WriteNumber(Span.StartLine) and WriteNumber(Span.StartCharacter) and
+    WriteNumber(Span.EndLine) and WriteNumber(Span.EndCharacter) and
+    WriteNumber(Span.StartSequence) and WriteNumber(Span.EndSequence);
+end;
+
+function TBinarySerializer.ReadSource(Node: TSyntaxNode): Boolean;
+var Kind, Count, Flag: Cardinal; Span: TSourceSpan; Items: TList<TSourceSpan>; I: Integer;
+  FileName: string;
+begin
+  Result:=False;
+  if not ReadString(FileName) then Exit;
+  Node.FileName:=FileName;
+  if not ReadNumber(Kind) or (Kind>Ord(High(TSourceRangeKind))) then Exit;
+  if not ReadNumber(Flag) or (Flag>1) then Exit;
+  if Flag=1 then begin if not ReadSpan(Span) then Exit; Node.SelectionSpan:=Span; end;
+  if not ReadNumber(Count) or (Count>Cardinal(High(Integer))) then Exit;
+  if (Count=0) <> (Kind=Ord(srUnknown)) then Exit;
+  Items:=TList<TSourceSpan>.Create;
+  try
+    for I:=1 to Integer(Count) do
+    begin
+      if not ReadSpan(Span) then Exit;
+      if (Items.Count>0) and (Span.StartSequence<Items[Items.Count-1].StartSequence) then Exit;
+      Items.Add(Span);
+    end;
+    Node.SetSourceSpans(Items.ToArray,TSourceRangeKind(Kind));
+  finally Items.Free; end;
+  Result:=True;
+end;
+
+function TBinarySerializer.WriteSource(Node: TSyntaxNode): Boolean;
+var Span: TSourceSpan; Values: TSourceSpans;
+begin
+  Result:=False; Values:=Node.SourceSpans;
+  if (Length(Values)=0) <> (Node.SourceRangeKind=srUnknown) then Exit;
+  if not WriteString(Node.FileName) or not WriteNumber(Ord(Node.SourceRangeKind)) then Exit;
+  Span:=Node.SelectionSpan;
+  if Span.SourceId<>0 then
+  begin
+    if not WriteNumber(1) or not WriteSpan(Span) then Exit;
+  end
+  else if not WriteNumber(0) then Exit;
+  if not WriteNumber(Length(Values)) then Exit;
+  for Span in Values do if not WriteSpan(Span) then Exit;
+  Result:=True;
 end;
 
 function TBinarySerializer.ReadNumber(var num: cardinal): Boolean;
@@ -339,6 +409,7 @@ begin
   if not WriteNumber(Node.Col) then Exit;
   if not WriteNumber(Node.Line) then Exit;
   if not WriteNumber(Node.LineSeq) then Exit;
+  if not WriteSource(Node) then Exit;
 
   case nodeClass of
     ntCompound:

@@ -48,13 +48,20 @@ begin
   PutByte(Stream, (Version shr 24) and $FF);
 end;
 
-procedure PutPrefix(Stream: TStream; NodeClass, NodeType: Cardinal);
+procedure PutPrefix(Stream: TStream; NodeClass, NodeType: Cardinal; Version: Cardinal = $01000001);
 begin
   PutNumber(Stream, NodeClass);
   PutNumber(Stream, NodeType);
   PutNumber(Stream, 3);  // Col
   PutNumber(Stream, 4);  // Line
   PutNumber(Stream, 9);  // LineSeq differs from physical Line
+  if Version >= $01000002 then
+  begin
+    PutNumber(Stream,0); // no filename
+    PutNumber(Stream,0); // unknown source range
+    PutNumber(Stream,0); // no selection
+    PutNumber(Stream,0); // no source segments
+  end;
 end;
 
 procedure PutLeafSuffix(Stream: TStream);
@@ -70,27 +77,27 @@ begin
     Stream.WriteBuffer(Text[1], Length(Text));
 end;
 
-procedure PutUnicodeFixture(Stream: TStream);
+procedure PutUnicodeFixture(Stream: TStream; Version: Cardinal = $01000001);
 begin
-  PutHeader(Stream);
-  PutPrefix(Stream, 0, CFixtureUnitType);
+  PutHeader(Stream,Version);
+  PutPrefix(Stream, 0, CFixtureUnitType,Version);
   PutNumber(Stream, 0);
   PutNumber(Stream, 3);
 
-  PutPrefix(Stream, 2, CFixtureLiteralType);
+  PutPrefix(Stream, 2, CFixtureLiteralType,Version);
   PutNumber(Stream, 6);
   PutByte(Stream, $D0); PutByte(Stream, $90);
   PutByte(Stream, $D0); PutByte(Stream, $91);
   PutByte(Stream, $D0); PutByte(Stream, $92);
   PutLeafSuffix(Stream);
 
-  PutPrefix(Stream, 2, CFixtureLiteralType);
+  PutPrefix(Stream, 2, CFixtureLiteralType,Version);
   PutASCIIString(Stream, 'abcde');
   PutLeafSuffix(Stream);
 
   // The preceding three Cyrillic letters occupy six UTF-8 bytes, but only
   // three UTF-16 units. They must not consume an entry in the string table.
-  PutPrefix(Stream, 2, CFixtureLiteralType);
+  PutPrefix(Stream, 2, CFixtureLiteralType,Version);
   PutNumber(Stream, $FF000000);
   PutLeafSuffix(Stream);
 end;
@@ -268,7 +275,7 @@ begin
   Serializer := TBinarySerializer.Create;
   Root := MakeUnicodeFixtureTree;
   try
-    PutUnicodeFixture(Expected);
+    PutUnicodeFixture(Expected,$01000002);
     AssertTrue(Serializer.Write(Actual, Root), 'Fixture write failed');
     AssertSameBytes(Expected, Actual);
   finally

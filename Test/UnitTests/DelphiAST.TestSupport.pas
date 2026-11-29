@@ -26,6 +26,8 @@ function ResolveSnippetPath: string;
 
 implementation
 
+uses DelphiAST.Source;
+
 constructor TTestIncludeHandler.Create(const BasePath: string);
 begin
   inherited Create;
@@ -34,20 +36,12 @@ end;
 
 function TTestIncludeHandler.GetIncludeFileContent(const ParentFileName,
   IncludeName: string; out Content, FileName: string): Boolean;
-var
-  Source: TStringList;
 begin
   FileName := ExpandFileName(FBasePath + IncludeName);
   Result := FileExists(FileName);
   if not Result then
     Exit;
-  Source := TStringList.Create;
-  try
-    Source.LoadFromFile(FileName);
-    Content := Source.Text;
-  finally
-    Source.Free;
-  end;
+  Content := ReadSourceFile(FileName);
 end;
 
 function ParseSource(const Source: string): TSyntaxNode;

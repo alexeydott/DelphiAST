@@ -73,6 +73,8 @@ var
 type
   TmwBasePasLex = class;
   TDirectiveEvent = procedure(Sender: TmwBasePasLex) of object;
+  TSourceBoundaryKind = (sbInclude, sbEnter, sbLeave, sbResume);
+  TSourceBoundaryEvent = procedure(Sender: TmwBasePasLex; Kind: TSourceBoundaryKind) of object;
   TCommentEvent = procedure(Sender: TObject; const Text: string) of object;
   EConditionalExpressionError = class(Exception);
   // Return True when the declaration's visibility is known, and set ADeclared.
@@ -96,6 +98,7 @@ type
     LineNumber: Integer;
     LinePos: Integer;
     FileName: string;
+    SourceId, PhysicalLength: Integer;
     Next: PBufferRec;
   end;
 
@@ -106,6 +109,8 @@ type
     FTargetRTLVersion: Double;
     FProcTable: array[#0..#127] of procedure of object;
     FBuffer: PBufferRec;
+    FNextSourceId: Integer;
+    FOnSourceBoundary: TSourceBoundaryEvent;
     RunAhead: Integer;
     TempRun: Integer;
     BufferSize: integer;
@@ -342,6 +347,7 @@ type
     procedure InitDefinesForCompilerVersion(AVersion: Double);
 
     property Buffer: PBufferRec read FBuffer;
+    property OnSourceBoundary: TSourceBoundaryEvent read FOnSourceBoundary write FOnSourceBoundary;
     property TargetCompilerVersion: Double read FTargetCompilerVersion write SetTargetCompilerVersion;
     property TargetRTLVersion: Double read FTargetRTLVersion write SetTargetRTLVersion;
     property CompilerDirective: string read GetCompilerDirective;
@@ -1423,6 +1429,9 @@ begin
 
   GetMem(FBuffer.Buf, BufferSize);
   StrPCopy(FBuffer.Buf, NewValue);
+  FNextSourceId := 1;
+  FBuffer.SourceId := 1;
+  FBuffer.PhysicalLength := Length(NewValue);
 
   Init;
   Next;
@@ -2287,9 +2296,11 @@ var
 begin
   if Assigned(FBuffer.Next) then
   begin
+    if Assigned(FOnSourceBoundary) then FOnSourceBoundary(Self, sbLeave);
     OldBuffer := FBuffer;
     FBuffer := FBuffer.Next;
     DisposeBuffer(OldBuffer);
+    if Assigned(FOnSourceBoundary) then FOnSourceBoundary(Self, sbResume);
 
     Next;
   end else
@@ -2976,12 +2987,15 @@ var
 begin
   IncludeDirective := Token;
   IncludeName := GetIncludeFileNameFromToken(IncludeDirective);
+  if Assigned(FOnSourceBoundary) then FOnSourceBoundary(Self, sbInclude);
 
   if FIncludeHandler.GetIncludeFileContent(FBuffer.FileName, IncludeName, Content, FileName) then
   begin
-    Content := Content + #13#10;
-
     New(NewBuffer);
+    Inc(FNextSourceId);
+    NewBuffer.SourceId := FNextSourceId;
+    NewBuffer.PhysicalLength := Length(Content);
+    Content := Content + #13#10;
     NewBuffer.SharedBuffer := False;
     NewBuffer.Next := FBuffer;
     NewBuffer.LineNumber := 0;
@@ -2993,6 +3007,7 @@ begin
     NewBuffer.Buf[Length(Content)] := #0;
 
     FBuffer := NewBuffer;
+    if Assigned(FOnSourceBoundary) then FOnSourceBoundary(Self, sbEnter);
   end;
 
   Next;

@@ -4,7 +4,7 @@ interface
 
 uses
   SysUtils, Generics.Collections, SimpleParser, SimpleParser.Lexer.Types,
-  SimpleParser.Lexer, Classes;
+  SimpleParser.Lexer, Classes, DelphiAST.Source;
 
 type
   TStringEvent = procedure(var s: string) of object;
@@ -13,11 +13,14 @@ type
   private
     FLexer: TmwPasLex;
     FOnHandleString: TStringEvent;
+    FSourceTracker: TSourceTracker;
     function GetToken: string; inline;
     function GetPosXY: TTokenPoint; inline;
     function GetFileName: string;
   public
     constructor Create(const ALexer: TmwPasLex; AOnHandleString: TStringEvent);
+    destructor Destroy; override;
+    property SourceTracker: TSourceTracker read FSourceTracker;
     property FileName: string read GetFileName;
     property PosXY: TTokenPoint read GetPosXY;
     property Token: string read GetToken;
@@ -122,6 +125,7 @@ type
     property PreviousNames: TNameList read FPreviousNames;
   protected
     procedure NextToken; override;
+    procedure NextTokenAssembly; override;
   public
     constructor Create; override;
     destructor Destroy; override;
@@ -139,7 +143,11 @@ begin
   inherited Create;
   FLexer := ALexer;
   FOnHandleString := AOnHandleString;
+  FSourceTracker := TSourceTracker.Create(ALexer);
 end;
+
+destructor TPasLexer.Destroy;
+begin FSourceTracker.Free; inherited; end;
 
 function TPasLexer.GetFileName: string;
 begin
@@ -359,10 +367,17 @@ procedure TmwSimplePasParEx.NextToken;
 var
   NameList: TNameList;
 begin
+  FLexer.SourceTracker.Consume;
   if FNameListStack.Count > 0 then
     for NameList in FNameListStack.ToArray do
       if (NameList.Count > 0) and not NameList.LastItem.EndNameCalled then
         NameList.AddToken;
+  inherited;
+end;
+
+procedure TmwSimplePasParEx.NextTokenAssembly;
+begin
+  FLexer.SourceTracker.Consume;
   inherited;
 end;
 

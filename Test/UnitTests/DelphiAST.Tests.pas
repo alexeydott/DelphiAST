@@ -10,7 +10,7 @@ implementation
 
 uses
   Classes, SysUtils, DelphiAST, DelphiAST.Classes, DelphiAST.Consts,
-  DelphiAST.Writer, DelphiAST.TestFramework, DelphiAST.TestSupport,
+  DelphiAST.Source.Tests, DelphiAST.Writer, DelphiAST.TestFramework, DelphiAST.TestSupport,
   DelphiAST.Actualization.Tests, DelphiAST.AST.Review.Tests,
   DelphiAST.Binary.Review.Tests, DelphiAST.Conditional.Review.Tests,
   DelphiAST.Grammar.Review.Tests, DelphiAST.ForkIntegration.Tests, DelphiAST.Serialize.Binary;
@@ -249,6 +249,7 @@ end;
 
 procedure RunAllTests;
 begin
+  RunSourceTests;
   RunForkIntegrationTests;
   RunActualizationTests;
   RunASTReviewTests;

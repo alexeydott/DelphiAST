@@ -5,7 +5,7 @@ unit DelphiAST.Classes;
 interface
 
 uses
-  SysUtils, Generics.Collections, SimpleParser.Lexer.Types, DelphiAST.Consts;
+  SysUtils, Generics.Collections, SimpleParser.Lexer.Types, DelphiAST.Consts, DelphiAST.Source;
 
 type
   EParserException = class(Exception)
@@ -32,6 +32,10 @@ type
     FCol: Integer;
     FLine: Integer;
     FFileName: string;
+    FSourceSpans: TSourceSpans;
+    FSourceRangeKind: TSourceRangeKind;
+    FSelectionSpan: TSourceSpan;
+    function GetSourceSpans: TSourceSpans;
     function GetHasChildren: Boolean; inline;
     function GetHasAttributes: Boolean; inline;
     function TryGetAttributeEntry(const Key: TAttributeName; out AttributeEntry: PAttributeEntry): boolean;
@@ -51,6 +55,11 @@ type
 
     function Clone: TSyntaxNode; virtual;
     procedure AssignPositionFrom(const Node: TSyntaxNode);
+    procedure SetSourceSpans(const Spans: TSourceSpans; Kind: TSourceRangeKind = srExact);
+    procedure DeriveSourceSpans;
+    property SourceSpans: TSourceSpans read GetSourceSpans;
+    property SourceRangeKind: TSourceRangeKind read FSourceRangeKind;
+    property SelectionSpan: TSourceSpan read FSelectionSpan write FSelectionSpan;
 
     function GetAttribute(const Key: TAttributeName): string;
     procedure SetAttribute(const Key: TAttributeName; const Value: string);
@@ -639,10 +648,37 @@ end;
 
 procedure TSyntaxNode.AssignPositionFrom(const Node: TSyntaxNode);
 begin
+  FSourceSpans := Copy(Node.FSourceSpans);
+  FSourceRangeKind := Node.FSourceRangeKind;
+  FSelectionSpan := Node.FSelectionSpan;
   FLineSeq := Node.LineSeq;
   FCol := Node.Col;
   FLine := Node.Line;
   FFileName := Node.FileName;
+end;
+
+function TSyntaxNode.GetSourceSpans: TSourceSpans;
+begin Result := Copy(FSourceSpans); end;
+
+procedure TSyntaxNode.SetSourceSpans(const Spans: TSourceSpans; Kind: TSourceRangeKind);
+var Span: TSourceSpan;
+begin
+  for Span in Spans do
+    if not Span.IsValid then raise EArgumentException.Create('Invalid physical source span');
+  FSourceSpans := Copy(Spans);
+  if Length(Spans) = 0 then FSourceRangeKind := srUnknown else FSourceRangeKind := Kind;
+end;
+
+procedure TSyntaxNode.DeriveSourceSpans;
+var Items: TList<TSourceSpan>; Child: TSyntaxNode; Span: TSourceSpan;
+begin
+  Items := TList<TSourceSpan>.Create;
+  try
+    for Span in FSourceSpans do Items.Add(Span);
+    for Child in FChildNodes do
+      for Span in Child.FSourceSpans do Items.Add(Span);
+    SetSourceSpans(MergeSourceSpans(Items.ToArray), srDerived);
+  finally Items.Free; end;
 end;
 
 { TCompoundSyntaxNode }

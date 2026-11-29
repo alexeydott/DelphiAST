@@ -1,1 +1,1 @@
-{$DEFINE INCLUDED_CONTEXT}
+{$I nested/Flags.inc}

@@ -4,6 +4,9 @@
 
 ### Added
 
+- Physical source spans and name selections with half-open UTF-16 offsets and
+  positions, ordered include occurrences, preserved cloning and binary 1.0.2
+  serialization. Optional XML range elements retain the default XML layout.
 - Immutable per-job parser contexts with compiler/RTL values, defines and
   include/search paths. Project indexing applies one context to every unit and
   include lookup while workers retain separate builder instances.
@@ -19,6 +22,9 @@
 
 ### Fixed
 
+- Source extents use consumed syntax rather than the lookahead cursor; include
+  transitions and shared declaration groups preserve their physical boundaries.
+  Source readers retain mixed line endings and the absence of a final newline.
 - Strong type aliases retain their distinction from ordinary aliases through
   `anType = strong`, without removing existing declaration-kind metadata.
 - Target compiler and RTL values remain consistent in lookahead snapshots.

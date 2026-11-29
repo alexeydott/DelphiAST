@@ -7,7 +7,7 @@ interface
 uses
   Classes, Generics.Defaults, Generics.Collections,
   SimpleParser.Lexer.Types,
-  DelphiAST, DelphiAST.Classes, DelphiAST.Consts, DelphiAST.Context;
+  DelphiAST, DelphiAST.Classes, DelphiAST.Consts, DelphiAST.Context, DelphiAST.Source;
 
 type
   TProjectIndexer = class
@@ -386,7 +386,7 @@ begin
   Result := true;
   fName := fileName.DeQuotedString;
 
-  if FUnitPaths.TryGetValue(fName, filePath) then
+  if (relativeToFolder='') and FUnitPaths.TryGetValue(fName, filePath) then
     Exit;
 
   if relativeToFolder <> '' then
@@ -521,33 +521,15 @@ end;
 
 class function TProjectIndexer.SafeOpenFileStream(const fileName: string; var fileStream:
   TStringStream; var errorMsg: string): boolean;
-var
-  buf       : TBytes;
-  encoding  : TEncoding;
-  readStream: TStream;
 begin
-  Result := true;
+  fileStream:=nil;
   try
-    readStream := TFileStream.Create(fileName, fmOpenRead or fmShareDenyWrite);
+    {$IFDEF FPC}fileStream:=TStringStream.Create(ReadSourceFile(fileName));
+    {$ELSE}fileStream:=TStringStream.Create(ReadSourceFile(fileName),TEncoding.UTF8);{$ENDIF}
+    Result:=True;
   except
-    on E: EFCreateError do begin
-      errorMsg := E.Message;
-      Result := false;
-    end;
-    on E: EFOpenError do begin
-      errorMsg := E.Message;
-      Result := false;
-    end;
+    on E: EFOpenError do begin errorMsg:=E.Message; Result:=False; end;
   end;
-
-  if Result then try
-    SetLength(buf, 4);
-    SetLength(buf, readStream.Read(buf[0], Length(buf)));
-    encoding := nil;
-    readStream.Position := TEncoding.GetBufferEncoding(buf, encoding);
-    fileStream := TStringStream.Create('', encoding);
-    fileStream.CopyFrom(readStream, readStream.Size - readStream.Position);
-  finally FreeAndNil(readStream); end;
 end;
 
 procedure TProjectIndexer.PrepareDefines;
@@ -647,6 +629,7 @@ var
   fName      : string;
   includeInfo: TIncludeInfo;
   key        : string;
+  parentFolder: string;
 begin
   if fileName.StartsWith('*.') then
     fName := FUnitFile + fileName.Remove(0 {0-based}, 1)
@@ -655,7 +638,9 @@ begin
   else
     fName := fileName;
 
-  key := fName + #13 + FUnitFileFolder;
+  parentFolder:=ExtractFilePath(ParentFileName);
+  if parentFolder='' then parentFolder:=FUnitFileFolder;
+  key := fName + #13 + parentFolder;
   if FIncludeCache.TryGetValue(key, includeInfo) then
   begin
     Content := includeInfo.Content;
@@ -663,7 +648,7 @@ begin
     Exit(True);
   end;
 
-  if not FIndexer.FindFile(fName, FUnitFileFolder, filePath) then begin
+  if not FIndexer.FindFile(fName, parentFolder, filePath) then begin
     FProblems.LogProblem(ptCantFindFile, fName, 'Source folder: ' + FUnitFileFolder);
     includeInfo.FileName := '';
     includeInfo.Content := '';
@@ -688,7 +673,7 @@ begin
 
   includeInfo.FileName := filePath;
   includeInfo.Content := Content;
-  FIncludeCache.Add(fName + #13 + FUnitFileFolder, includeInfo);
+  FIncludeCache.Add(key, includeInfo);
   includeInfo.FileName := '';
   FIncludeCache.Add(filePath, includeInfo);
 end;

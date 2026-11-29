@@ -41,7 +41,7 @@ PR 319's `extdecl` calling convention is also supported and regression-tested.
 ## Additional community integrations
 
 The compatible additions below retain the existing parsing entry points and
-binary AST layout. Source attribution identifies the original contribution;
+node-type ordinals. Binary source metadata uses the versioned format described below. Source attribution identifies the original contribution;
 adaptations keep the current parser's ownership, diagnostics and cross-compiler
 behavior.
 
@@ -55,6 +55,7 @@ behavior.
 | De-Novo-Research: [tooling cache exclusion](https://github.com/De-Novo-Research/DelphiAST/commit/957b52ba5ec8d91a9710b2ec50e2adf5724cf329) | `.vsdcache` directories are excluded from source control. |
 | Rtrevisan20: [FPC project-indexer compatibility](https://github.com/Rtrevisan20/DelphiAST/commit/28d4ddeedcffaeeefba7b268fd2fc461ac994d63) | Removed anonymous-comparer and weak-attribute dependencies from the FPC path using named portable comparers, while retaining Delphi comparison behavior and the existing pinned dependencies. Project parsing also retains its source filename. |
 | grahamegrieve: [target configuration concept](https://github.com/grahamegrieve/DelphiAST/commit/f60e03c6be59595050906f44a1f2d266277e7d68) | Adapted as an immutable `TPasParserContext` owned by the caller and shared read-only within one indexing job. It supplies explicit compiler/RTL values, conditional symbols and include/search paths without global mutable target state. |
+| LabutinPA: [node end coordinates](https://github.com/LabutinPA/DelphiAST/commit/6dce98682facce1bf5c701371f93ac7140027612) | Adapted as independent physical `SourceSpans` and name selections. Consumed-token boundaries, ordered include segments, UTF-16 positions, cloning and versioned serialization preserve complete ranges without shadowing legacy compound-node fields or using the next-token cursor as a declaration end. |
 
 Additional project-indexer repairs provide FPC path classification and
 case-insensitive hashing without relying on its ordinal comparer's uninitialized
@@ -137,8 +138,10 @@ directive name in `anType`.
 `TBinarySerializer.Read` now rejects version **1.0.0** with `False`. That version
 was written with incompatible `TSyntaxNodeType` ordinal orderings, and the
 header cannot identify which ordering to use. Rebuild affected caches from
-their source files. The **1.0.1** layout is retained for reading and writing;
-`FileName` is still not serialized. An unsuccessful read leaves the caller's
+their source files.
+Binary format **1.0.2** preserves filenames, full source segments, range kinds and
+name selections. The reader retains **1.0.1** compatibility with unknown new
+ranges; see [SOURCE-RANGES.md](SOURCE-RANGES.md). An unsuccessful read leaves the caller's
 `Root` unchanged. The reader validates numeric encodings, counts and string
 references, and grows string buffers as data arrives. String-reference IDs use
 the same UTF-16 length convention in Delphi and FPC; FPC string values are UTF-8.

@@ -6,7 +6,7 @@ interface
 
 uses
   SysUtils, Classes, Generics.Collections, SimpleParser, SimpleParser.Lexer,
-  SimpleParser.Lexer.Types, DelphiAST.Classes, DelphiAST.Consts, DelphiAST.SimpleParserEx;
+  SimpleParser.Lexer.Types, DelphiAST.Classes, DelphiAST.Consts, DelphiAST.SimpleParserEx, DelphiAST.Source;
 
 type
   ESyntaxTreeException = class(EParserException)
@@ -23,6 +23,7 @@ type
   strict private
     FLexer: TPasLexer;
     FStack: TStack<TSyntaxNode>;
+    FMarkers: TDictionary<TSyntaxNode, Integer>;
 
     function GetCount: Integer; inline;
   public
@@ -325,16 +326,10 @@ uses
   end;
 
   procedure TStringStreamHelper.LoadFromFile(const FileName: string);
-  var
-    Strings: TStringList;
   begin
-    Strings := TStringList.Create;
-    try
-      Strings.LoadFromFile(FileName);
-      Strings.SaveToStream(Self);
-    finally
-      FreeAndNil(Strings);
-    end;
+    Self.Size:=0;
+    Self.WriteString(ReadSourceFile(FileName));
+    Self.Position:=0;
   end;
 {$ENDIF}
 
@@ -362,12 +357,32 @@ begin
   end;
 end;
 
+procedure FinalizeSourceRanges(Node: TSyntaxNode);
+var Child: TSyntaxNode;
+begin
+  for Child in Node.ChildNodes do FinalizeSourceRanges(Child);
+  if Node.HasChildren and (Node.SourceRangeKind in [srUnknown,srToken,srDerived]) then
+    Node.DeriveSourceSpans;
+end;
+
+procedure MarkPartialSourceRanges(Node: TSyntaxNode);
+var Child: TSyntaxNode;
+begin
+  for Child in Node.ChildNodes do MarkPartialSourceRanges(Child);
+  if Node.SourceRangeKind in [srExact,srDerived] then
+    Node.SetSourceSpans(Node.SourceSpans,srPartial);
+end;
+
 procedure AssignLexerPositionToNode(const Lexer: TPasLexer; const Node: TSyntaxNode);
+var Spans: TSourceSpans; Span: TSourceSpan;
 begin
   Node.LineSeq := Lexer.PosXY.LineSeq;
   Node.Col := Lexer.PosXY.X;
   Node.Line := Lexer.PosXY.Y;
   Node.FileName := Lexer.FileName;
+  Span := Lexer.SourceTracker.Current;
+  if Span.IsValid and (Lexer.Lexer.TokenID <> ptNull) then
+  begin SetLength(Spans,1); Spans[0]:=Span; Node.SetSourceSpans(Spans,srToken); Node.SelectionSpan:=Span; end;
 end;
 
 { TNodeStack }
@@ -395,16 +410,19 @@ end;
 procedure TNodeStack.Clear;
 begin
   FStack.Clear;
+  FMarkers.Clear;
 end;
 
 constructor TNodeStack.Create(Lexer: TPasLexer);
 begin
   FLexer := Lexer;
   FStack := TStack<TSyntaxNode>.Create;
+  FMarkers := TDictionary<TSyntaxNode,Integer>.Create;
 end;
 
 destructor TNodeStack.Destroy;
 begin
+  FMarkers.Free;
   FStack.Free;
   inherited;
 end;
@@ -420,15 +438,30 @@ begin
 end;
 
 function TNodeStack.Pop: TSyntaxNode;
+var Marker: Integer; Spans: TSourceSpans;
 begin
   Result := FStack.Pop;
+  if FMarkers.TryGetValue(Result,Marker) then
+  begin
+    Spans := FLexer.SourceTracker.Ranges(Marker,
+      (Result.Typ in [ntTypeDecl,ntConstant,ntField,ntFields,ntVariable,ntVariables,ntMethod,ntProperty]) and
+      (FLexer.Lexer.TokenID=ptSemiColon));
+    if Length(Spans)>0 then Result.SetSourceSpans(Spans,srExact)
+    else if Result.SourceRangeKind<>srExact then Result.DeriveSourceSpans;
+  end;
 end;
 
 function TNodeStack.Push(Node: TSyntaxNode): TSyntaxNode;
 begin
+  if (Node.Typ=ntUnknown) and (FStack.Count=0) then
+  begin
+    FStack.Push(Node); FMarkers.AddOrSetValue(Node,0); Exit(Node);
+  end;
   FStack.Push(Node);
   Result := Node;
   AssignLexerPositionToNode(FLexer, Result);
+  Result.SetSourceSpans(nil);
+  FMarkers.AddOrSetValue(Node,FLexer.SourceTracker.Mark);
 end;
 
 procedure TNodeStack.RestoreTop(Node: TSyntaxNode);
@@ -730,6 +763,8 @@ begin
     if RawExprNode.HasChildren then
     begin
       ExprNode := FStack.Push(ntExpression);
+      ExprNode.SetSourceSpans(RawExprNode.SourceSpans,RawExprNode.SourceRangeKind);
+      ExprNode.SelectionSpan:=RawExprNode.SelectionSpan;
       try
         ExprNode.LineSeq := LineSeq;
         ExprNode.Line := Line;
@@ -968,6 +1003,7 @@ begin
       if (IsClassVarSection) then Temp.Attribute[anClass]:= AttributeValues[atTrue];
       try
         Temp.AssignPositionFrom(Field);
+        Temp.SetSourceSpans(Fields.SourceSpans,Fields.SourceRangeKind);
 
         FStack.AddChild(Field.Clone);
         TypeInfo := TypeInfo.Clone;
@@ -1010,6 +1046,7 @@ begin
       if (IsClassVarSection) then Temp.Attribute[anClass]:= AttributeValues[atTrue];
       try
         Temp.AssignPositionFrom(Field);
+        Temp.SetSourceSpans(Fields.SourceSpans,Fields.SourceRangeKind);
 
         FStack.AddChild(Field.Clone);
         TypeInfo := TypeInfo.Clone;
@@ -1163,6 +1200,7 @@ var
 begin
   Temp := FStack.Peek;
   Temp.Attribute[anKind]:= AttributeValues[atConstructor];
+  Temp.SelectionSpan:=Lexer.SourceTracker.Current;
   Temp.Attribute[anName]:= Lexer.Token;
   inherited;
 end;
@@ -1378,6 +1416,7 @@ begin
         Temp := FStack.Push(ConstList.Typ);
         try
           Temp.AssignPositionFrom(Constant);
+          Temp.SetSourceSpans(ConstList.SourceSpans,ConstList.SourceRangeKind);
 
           FStack.AddChild(Constant.Clone);
           if Assigned(TypeInfo) then
@@ -1445,6 +1484,7 @@ var
 begin
   Temp := FStack.Peek;
   Temp.Attribute[anKind]:= AttributeValues[atDestructor];
+  Temp.SelectionSpan:=Lexer.SourceTracker.Current;
   Temp.Attribute[anName]:= Lexer.Token;
   inherited;
 end;
@@ -1721,6 +1761,7 @@ begin
     end;
 
     FStack.Peek.Attribute[anName]:= NodeListToString(NamesNode);
+    FStack.Peek.SelectionSpan:=NamesNode.SelectionSpan;
   finally
     NamesNode.Free;
   end;
@@ -1747,7 +1788,6 @@ begin
   Temp := TCompoundSyntaxNode(FStack.Peek);
   Temp.EndCol := Lexer.PosXY.X;
   Temp.EndLine := Lexer.PosXY.Y;
-  Temp.FileName := Lexer.FileName;
 end;
 
 procedure TPasSyntaxTreeBuilder.CallInheritedExpression;
@@ -1817,6 +1857,7 @@ begin
       if (IsClassVarSection) then Temp.Attribute[anClass]:= AttributeValues[atTrue];
       try
         Temp.AssignPositionFrom(Field);
+        Temp.SetSourceSpans(Fields.SourceSpans,Fields.SourceRangeKind);
 
         FStack.AddChild(Field.Clone);
         TypeInfo := TypeInfo.Clone;
@@ -1940,6 +1981,7 @@ end;
 
 procedure TPasSyntaxTreeBuilder.FunctionMethodName;
 begin
+  FStack.Peek.SelectionSpan:=Lexer.SourceTracker.Current;
   //FStack.AddValuedChild(ntName, Lexer.Token);
   FStack.AddChild(ntName).Attribute[anName]:= Lexer.Token;
   inherited;
@@ -1978,6 +2020,9 @@ begin
     end; {case}
   end; {for ChildNode}
   NameNode.Attribute[anName]:= FullName;
+  for ChildNode in NameNode.ChildNodes do
+    if ChildNode.Typ=ntName then NameNode.SelectionSpan:=ChildNode.SelectionSpan;
+  FStack.Peek.SelectionSpan:=NameNode.SelectionSpan;
 end;
 procedure TPasSyntaxTreeBuilder.GotoStatement;
 begin
@@ -2508,6 +2553,7 @@ end;
 
 procedure TPasSyntaxTreeBuilder.PropertyName;
 begin
+  FStack.Peek.SelectionSpan:=Lexer.SourceTracker.Current;
   FStack.Peek.Attribute[anName]:= Lexer.Token;
   inherited PropertyName;
 end;
@@ -2733,7 +2779,10 @@ begin
 end;
 
 function TPasSyntaxTreeBuilder.Run(SourceStream: TStream; const SourceFileName: string): TSyntaxNode;
+var Complete: Boolean; Spans: TSourceSpans;
 begin
+  Complete := False;
+  Lexer.SourceTracker.Reset;
   FClassPrefix := False;
   Result := TSyntaxNode.Create(ntUnknown);
   try
@@ -2745,7 +2794,16 @@ begin
       if Result.Typ = ntUnknown then
         raise ESyntaxTreeException.Create(1, 1, Lexer.FileName,
           'Expected unit, program, library or package declaration', nil);
+      Complete := True;
     finally
+      FinalizeSourceRanges(Result);
+      if not Complete then MarkPartialSourceRanges(Result);
+      Lexer.SourceTracker.Finish;
+      Spans := Lexer.SourceTracker.Ranges(0);
+      if (Length(Spans)>0) and (Spans[0].SourceId=1) then
+      begin Spans[0].StartOffset:=0; Spans[0].StartLine:=0; Spans[0].StartCharacter:=0; end;
+      if Complete and (ParseMode=pmFull) then Result.SetSourceSpans(Spans,srExact)
+      else Result.SetSourceSpans(Spans,srPartial);
       FStack.Clear;
     end;
   except
@@ -3221,6 +3279,7 @@ end;
 procedure TPasSyntaxTreeBuilder.UnitName;
 var
   NamesNode: TSyntaxNode;
+  Spans: TSourceSpans;
 begin
   NamesNode := TSyntaxNode.Create(ntUnknown);
   try
@@ -3232,6 +3291,9 @@ begin
     end;
 
     FStack.Peek.Attribute[anName]:= NodeListToString(NamesNode);
+    Spans:=NamesNode.SourceSpans;
+    if Length(Spans)=1 then FStack.Peek.SelectionSpan:=Spans[0]
+    else FStack.Peek.SelectionSpan:=NamesNode.SelectionSpan;
   finally
     NamesNode.Free;
   end;
@@ -3263,6 +3325,8 @@ begin
     UnitNode.Line := Position.Y;
     UnitNode.FileName := FileName;
     UnitNode.LineSeq := LineSeq;
+    UnitNode.SetSourceSpans(NamesNode.SourceSpans,NamesNode.SourceRangeKind);
+    UnitNode.SelectionSpan:=NamesNode.SelectionSpan;
   finally
     NamesNode.Free;
   end;
@@ -3384,6 +3448,7 @@ begin
       Temp := FStack.Push(ntVariable);
       try
         Temp.AssignPositionFrom(Variable);
+        Temp.SetSourceSpans(VarList.SourceSpans,VarList.SourceRangeKind);
         FStack.AddChild(Variable.Clone);
         if Assigned(TypeInfo) then
           FStack.AddChild(TypeInfo.Clone);

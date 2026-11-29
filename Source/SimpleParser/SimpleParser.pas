@@ -1,4 +1,4 @@
-﻿{---------------------------------------------------------------------------
+{---------------------------------------------------------------------------
 The contents of this file are subject to the Mozilla Public License Version
 1.1 (the "License"); you may not use this file except in compliance with the
 License. You may obtain a copy of the License at
@@ -628,6 +628,8 @@ type
 
 implementation
 
+uses DelphiAST.Source;
+
 { ESyntaxError }
 
 constructor ESyntaxError.Create(const Msg: string);
@@ -696,79 +698,23 @@ begin
   Semicolon;
 end;
 
-type
-  TStringStreamHelper = class helper for TStringStream
-    function GetDataString: string;
-  {$IFNDEF FPC}
-    property DataString: string read GetDataString;
-  {$ENDIF}
-  end;
-
-function TStringStreamHelper.GetDataString: string;
-{$IFNDEF FPC}
-var
-  Encoding: TEncoding;
-begin
-  // try to read a bom from the buffer to create the correct encoding
-  // but only if the encoding is still the default encoding
-  if Self.Encoding = TEncoding.Default then
-  begin
-    Encoding := nil;
-    TEncoding.GetBufferEncoding(Bytes, Encoding);
-    Result := Encoding.GetString(Bytes, Length(Encoding.GetPreamble), Size);
-  end
-  else
-    Result := Self.Encoding.GetString(Bytes, 0, Size);
-{$ELSE}
-var
-  Encoding: TEncoding;
-  Bytes: TBytes;
-begin
-  Encoding := nil;
-  SetLength(Bytes, Self.Size);
-  if Self.Size > 0 then
-    Move(Self.Memory^, Bytes[0], Self.Size);
-  TEncoding.GetBufferEncoding(Bytes, Encoding);
-  Result := Encoding.GetString(Bytes, Length(Encoding.GetPreamble), Size);
-{$ENDIF}
-end;
-
 procedure TmwSimplePasPar.Run(const UnitName: string; SourceStream: TStream);
-var
-  StringStream: TStringStream;
-  OwnStream: Boolean;
-{$IFDEF FPC}
-  Strings: TStringList;
-{$ENDIF}
+var Text: string; Position: Int64;
 begin
-  OwnStream := not (SourceStream is TStringStream);
-  StringStream := nil;
-  try
-    if OwnStream then
-    begin
-    {$IFNDEF FPC}
-      StringStream := TStringStream.Create;
-      StringStream.LoadFromStream(SourceStream);
-    {$ELSE}
-      Strings := TStringList.Create;
-      try
-        Strings.LoadFromStream(SourceStream);
-        StringStream := TStringStream.Create('');
-        Strings.SaveToStream(StringStream);
-      finally
-        FreeAndNil(Strings);
-      end;
-    {$ENDIF}
-    end
-    else
-      StringStream := TStringStream(SourceStream);
-    FLexer.FileName := UnitName;
-    FLexer.Origin := StringStream.GetDataString;
-    ParseFile;
-  finally
-    if OwnStream then
-      StringStream.Free;
-  end;
+  if SourceStream is TStringStream then
+  begin
+    Position:=SourceStream.Position;
+    try
+      SourceStream.Position:=0;
+      if TStringStream(SourceStream).Encoding<>TEncoding.Default then
+        Text:=ReadSourceText(SourceStream,TStringStream(SourceStream).Encoding)
+      else Text:=ReadSourceText(SourceStream);
+    finally SourceStream.Position:=Position; end;
+  end
+  else Text:=ReadSourceText(SourceStream);
+  FLexer.FileName:=UnitName;
+  FLexer.Origin:=Text;
+  ParseFile;
 end;
 
 constructor TmwSimplePasPar.Create;

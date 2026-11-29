@@ -411,6 +411,7 @@ procedure TNodeStack.Clear;
 begin
   FStack.Clear;
   FMarkers.Clear;
+  FMarkers.TrimExcess;
 end;
 
 constructor TNodeStack.Create(Lexer: TPasLexer);
@@ -2781,51 +2782,58 @@ end;
 function TPasSyntaxTreeBuilder.Run(SourceStream: TStream; const SourceFileName: string): TSyntaxNode;
 var Complete: Boolean; Spans: TSourceSpans;
 begin
-  Complete := False;
-  Lexer.SourceTracker.Reset;
-  FClassPrefix := False;
-  Result := TSyntaxNode.Create(ntUnknown);
   try
-    FStack.Clear;
-    FStack.Push(Result);
+    Complete := False;
+    Lexer.SourceTracker.Reset;
+    Lexer.StringPool.Reset;
+    FClassPrefix := False;
+    FComments.Clear;
+    Result := TSyntaxNode.Create(ntUnknown);
     try
-      self.OnMessage := ParserMessage;
-      inherited Run(SourceFileName, SourceStream);
-      if Result.Typ = ntUnknown then
-        raise ESyntaxTreeException.Create(1, 1, Lexer.FileName,
-          'Expected unit, program, library or package declaration', nil);
-      Complete := True;
-    finally
-      FinalizeSourceRanges(Result);
-      if not Complete then MarkPartialSourceRanges(Result);
-      Lexer.SourceTracker.Finish;
-      Spans := Lexer.SourceTracker.Ranges(0);
-      if (Length(Spans)>0) and (Spans[0].SourceId=1) then
-      begin Spans[0].StartOffset:=0; Spans[0].StartLine:=0; Spans[0].StartCharacter:=0; end;
-      if Complete and (ParseMode=pmFull) then Result.SetSourceSpans(Spans,srExact)
-      else Result.SetSourceSpans(Spans,srPartial);
       FStack.Clear;
-    end;
-  except
-    on E: EConditionalExpressionError do
-      raise ESyntaxTreeException.Create(Lexer.PosXY.Y, Lexer.PosXY.X,
-        Lexer.FileName, E.Message, Result);
-    on E: EIncludeError do
-      raise ESyntaxTreeException.Create(Lexer.PosXY.Y, Lexer.PosXY.X,
-        Lexer.FileName, E.Message, Result);
-    on E: EParserException do
-      if E.FileName<>'' then
-        raise ESyntaxTreeException.Create(E.Line, E.Col, E.FileName, E.Message, Result)
+      FStack.Push(Result);
+      try
+        self.OnMessage := ParserMessage;
+        inherited Run(SourceFileName, SourceStream);
+        if Result.Typ = ntUnknown then
+          raise ESyntaxTreeException.Create(1, 1, Lexer.FileName,
+            'Expected unit, program, library or package declaration', nil);
+        Complete := True;
+      finally
+        FinalizeSourceRanges(Result);
+        if not Complete then MarkPartialSourceRanges(Result);
+        Lexer.SourceTracker.Finish;
+        Spans := Lexer.SourceTracker.Ranges(0);
+        if (Length(Spans)>0) and (Spans[0].SourceId=1) then
+        begin Spans[0].StartOffset:=0; Spans[0].StartLine:=0; Spans[0].StartCharacter:=0; end;
+        if Complete and (ParseMode=pmFull) then Result.SetSourceSpans(Spans,srExact)
+        else Result.SetSourceSpans(Spans,srPartial);
+        FStack.Clear;
+      end;
+    except
+      on E: EConditionalExpressionError do
+        raise ESyntaxTreeException.Create(Lexer.PosXY.Y, Lexer.PosXY.X,
+          Lexer.FileName, E.Message, Result);
+      on E: EIncludeError do
+        raise ESyntaxTreeException.Create(Lexer.PosXY.Y, Lexer.PosXY.X,
+          Lexer.FileName, E.Message, Result);
+      on E: EParserException do
+        if E.FileName<>'' then
+          raise ESyntaxTreeException.Create(E.Line, E.Col, E.FileName, E.Message, Result)
+        else
+          raise ESyntaxTreeException.Create(E.Line, E.Col, Lexer.FileName, E.Message, Result);
+      on E: ESyntaxError do
+        raise ESyntaxTreeException.Create(E.PosXY.Y, E.PosXY.X, Lexer.FileName, E.Message, Result);
       else
-        raise ESyntaxTreeException.Create(E.Line, E.Col, Lexer.FileName, E.Message, Result);
-    on E: ESyntaxError do
-      raise ESyntaxTreeException.Create(E.PosXY.Y, E.PosXY.X, Lexer.FileName, E.Message, Result);
-    else
-      FreeAndNil(Result);
-      raise;
-  end;
+        FreeAndNil(Result);
+        raise;
+    end;
 
-  Assert(FStack.Count = 0);
+    Assert(FStack.Count = 0);
+  finally
+    Lexer.StringPool.Release;
+    Lexer.SourceTracker.Release;
+  end;
 end;
 
 function TPasSyntaxTreeBuilder.NodeListToString(NamesNode: TSyntaxNode): string;

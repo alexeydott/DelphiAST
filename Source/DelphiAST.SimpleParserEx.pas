@@ -4,7 +4,7 @@ interface
 
 uses
   SysUtils, Generics.Collections, SimpleParser, SimpleParser.Lexer.Types,
-  SimpleParser.Lexer, Classes, DelphiAST.Source;
+  SimpleParser.Lexer, Classes, DelphiAST.Source, DelphiAST.StringPool;
 
 type
   TStringEvent = procedure(var s: string) of object;
@@ -14,12 +14,19 @@ type
     FLexer: TmwPasLex;
     FOnHandleString: TStringEvent;
     FSourceTracker: TSourceTracker;
+    FStringPool: TBoundedStringPool;
+    function GetStringPoolBudget: Integer;
+    procedure SetStringPoolBudget(Value: Integer);
+    function GetStringPoolStatistics: TStringPoolStatistics;
     function GetToken: string; inline;
     function GetPosXY: TTokenPoint; inline;
     function GetFileName: string;
   public
     constructor Create(const ALexer: TmwPasLex; AOnHandleString: TStringEvent);
     destructor Destroy; override;
+    property StringPool: TBoundedStringPool read FStringPool;
+    property StringPoolBudget: Integer read GetStringPoolBudget write SetStringPoolBudget;
+    property StringPoolStatistics: TStringPoolStatistics read GetStringPoolStatistics;
     property SourceTracker: TSourceTracker read FSourceTracker;
     property FileName: string read GetFileName;
     property PosXY: TTokenPoint read GetPosXY;
@@ -144,10 +151,18 @@ begin
   FLexer := ALexer;
   FOnHandleString := AOnHandleString;
   FSourceTracker := TSourceTracker.Create(ALexer);
+  FStringPool:=TBoundedStringPool.Create;
 end;
 
 destructor TPasLexer.Destroy;
-begin FSourceTracker.Free; inherited; end;
+begin FStringPool.Free; FSourceTracker.Free; inherited; end;
+
+function TPasLexer.GetStringPoolBudget: Integer;
+begin Result:=FStringPool.Budget; end;
+procedure TPasLexer.SetStringPoolBudget(Value: Integer);
+begin FStringPool.Budget:=Value; end;
+function TPasLexer.GetStringPoolStatistics: TStringPoolStatistics;
+begin Result:=FStringPool.Statistics; end;
 
 function TPasLexer.GetFileName: string;
 begin
@@ -427,6 +442,7 @@ procedure TmwSimplePasParEx.DoHandleString(var AString: string);
 begin
   if Assigned(FOnHandleString) then
     FOnHandleString(AString);
+  AString:=FLexer.StringPool.Intern(AString);
 end;
 
 function TmwSimplePasParEx.GetCurrentNames: TNameList;

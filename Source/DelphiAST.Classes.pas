@@ -648,7 +648,8 @@ end;
 
 procedure TSyntaxNode.AssignPositionFrom(const Node: TSyntaxNode);
 begin
-  FSourceSpans := Copy(Node.FSourceSpans);
+  // Private spans are immutable; setters/getters copy at the public boundary.
+  FSourceSpans := Node.FSourceSpans;
   FSourceRangeKind := Node.FSourceRangeKind;
   FSelectionSpan := Node.FSelectionSpan;
   FLineSeq := Node.LineSeq;

@@ -1,0 +1,1 @@
+type TFirstIncluded = class end;

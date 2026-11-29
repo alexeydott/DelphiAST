@@ -295,9 +295,11 @@ begin
       if not FUnitPaths.ContainsKey(unitName + '.pas') then begin
         unitPath := childNode.GetAttribute(anPath);
         if unitPath <> '' then begin
+          unitPath:=StringReplace(unitPath,'\',PathDelim,[rfReplaceAll]);
+          unitPath:=StringReplace(unitPath,'/',PathDelim,[rfReplaceAll]);
           if IsRelativePath(unitPath) then
             unitPath := filePath + unitPath;
-          FUnitPaths.Add(unitName + '.pas', unitPath);
+          FUnitPaths.Add(unitName + '.pas', ExpandFileName(unitPath));
         end;
       end;
     end;
@@ -378,7 +380,7 @@ var
     Result := FileExists(testFile);
     if Result then begin
       filePath := ExpandFileName(testFile);
-      FUnitPaths.Add(fName, filePath);
+      if relativeToFolder='' then FUnitPaths.AddOrSetValue(fName, filePath);
     end;
   end;
 

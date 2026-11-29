@@ -57,11 +57,16 @@ behavior.
 | grahamegrieve: [target configuration concept](https://github.com/grahamegrieve/DelphiAST/commit/f60e03c6be59595050906f44a1f2d266277e7d68) | Adapted as an immutable `TPasParserContext` owned by the caller and shared read-only within one indexing job. It supplies explicit compiler/RTL values, conditional symbols and include/search paths without global mutable target state. |
 | LabutinPA: [node end coordinates](https://github.com/LabutinPA/DelphiAST/commit/6dce98682facce1bf5c701371f93ac7140027612) | Adapted as independent physical `SourceSpans` and name selections. Consumed-token boundaries, ordered include segments, UTF-16 positions, cloning and versioned serialization preserve complete ranges without shadowing legacy compound-node fields or using the next-token cursor as a declaration end. |
 | erwin-mouthaan / gmnevton: [symbol-table prototype](https://github.com/erwin-mouthaan/DelphiAST/commit/ccf4f76d317b6200bb2a7f5560a126be2a049f74) | Adapted the scope/import, value-type and ancestor-link concepts as optional `DelphiAST.Scopes.TScopeGraph`, built directly from AST nodes. Snapshot-local declaration IDs preserve overloads and include occurrences; lexical scopes, sections, visibility and ordered imports are portable and independently owned. See [SCOPE-GRAPH.md](SCOPE-GRAPH.md) for the API and semantic boundary. |
+| Wosi / AmesianX: [attribute string reuse](https://github.com/Wosi/DelphiAST/commit/74dff48b38260301c06bd60e692f3aeddfc7b6a2), [token reuse](https://github.com/Wosi/DelphiAST/commit/c5cbe01d5ac0d8fe3214acc54256fb466c3680b3) and [cache lifetime](https://github.com/Wosi/DelphiAST/commit/c37d9a34874e5a120ac1341d1ed88195a63d813d) | Adapted as bounded exact token/name reuse owned by a single parsing run. ASTs keep ordinary managed strings and survive pool destruction; no global singleton or string IDs are required. Streaming source-range accumulation, released scratch storage, UTF-16 identity-map removal and immutable internal span sharing address temporary/retained allocations. See [MEMORY.md](MEMORY.md) for ownership, limits and the profiling interface. |
 
 Additional project-indexer repairs provide FPC path classification and
 case-insensitive hashing without relying on its ordinal comparer's uninitialized
 hash service. Explicit unit paths use the same cache keys for lookup and insertion,
 and dependency discovery handles distinct program, library and package roots.
+Include lookups keep their parent-source cache identity and do not populate the
+unit-path cache, including repeated include basenames in different directories.
+Explicit unit paths normalize separators before caching so parent-relative include
+resolution is consistent across supported hosts.
 
 ### Explicit target compiler version
 

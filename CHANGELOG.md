@@ -4,6 +4,10 @@
 
 ### Added
 
+- Bounded exact token/name string reuse per parsing run, with opt-out and admission
+  statistics. Managed AST strings remain valid independently of the pool.
+- A Windows profiling command for retained AST heap, concurrent parsing peaks,
+  clone cost and string payloads, using anonymous or explicitly configured local inputs.
 - Optional portable AST scope/import snapshots with declaration identity, lexical
   nesting, visibility, ordered imports and available type/ancestor edges.
 - Physical source spans and name selections with half-open UTF-16 offsets and
@@ -24,6 +28,12 @@
 
 ### Fixed
 
+- Reused builders clear comments before parsing the next source.
+- Released parser range/marker scratch storage after completion or failure,
+  streamed ordered source segments, removed Delphi UTF-16 identity offset maps
+  and shared private immutable source spans when cloning or assigning positions.
+- Repeated include basenames in different directories no longer collide with
+  cached unit paths during project dependency discovery.
 - Source extents use consumed syntax rather than the lookahead cursor; include
   transitions and shared declaration groups preserve their physical boundaries.
   Source readers retain mixed line endings and the absence of a final newline.

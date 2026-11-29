@@ -295,6 +295,22 @@ begin
   finally Indexer.Free; Context.Free; end;
 end;
 
+procedure TestIncludeNamesDoNotPolluteUnitPaths;
+var Context: TPasParserContext; Indexer: TProjectIndexer; Base: string;
+begin
+  Base:=ExpandFileName(IncludeTrailingPathDelimiter(ResolveSnippetPath)+'..'+PathDelim+'Projects'+PathDelim+
+    'ForkIndex'+PathDelim+'IncludeReuse'+PathDelim);
+  Context:=TPasParserContext.Create(36,36,[],[],[]); Indexer:=TProjectIndexer.Create;
+  try
+    Indexer.Context:=Context; Indexer.Index(Base+'Main.dpr');
+    if Indexer.Problems.Count>0 then raise Exception.Create(Indexer.Problems[0].FileName+': '+Indexer.Problems[0].Description);
+    AssertEquals(0,Indexer.Problems.Count); AssertEquals(3,Indexer.ParsedUnits.Count);
+    AssertEquals(2,Indexer.IncludeFiles.Count);
+    AssertNotNil(FindNamed(Indexer.ParsedUnits[0].SyntaxTree,ntTypeDecl,'TFirstIncluded'));
+    AssertNotNil(FindNamed(Indexer.ParsedUnits[2].SyntaxTree,ntTypeDecl,'TSecondIncluded'));
+  finally Indexer.Free; Context.Free; end;
+end;
+
 procedure TestImmutableJobContext;
 var Context, Other: TPasParserContext; Names, Paths, Values: TArray<string>;
   Builder: TPasSyntaxTreeBuilder; Root: TSyntaxNode;
@@ -324,6 +340,7 @@ end;
 
 procedure RunForkIntegrationTests;
 begin
+  RunTest('ForkIntegration.Context.IncludeIdentity',TestIncludeNamesDoNotPolluteUnitPaths);
   RunTest('ForkIntegration.Context.ImmutableJob',TestImmutableJobContext);
   RunTest('ForkIntegration.Context.ProjectIndexer',TestProjectIndexerContext);
   RunTest('ForkIntegration.Types.StrongAlias',TestStrongAlias);

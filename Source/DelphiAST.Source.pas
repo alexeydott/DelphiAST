@@ -42,6 +42,7 @@ type
     constructor Create(Lexer: TmwBasePasLex);
     destructor Destroy; override;
     procedure Reset;
+    procedure Release;
     procedure Consume;
     procedure Finish;
     function Mark: Integer;
@@ -156,41 +157,47 @@ begin
 end;
 
 constructor TSourceDocument.Create(Buffer: PBufferRec);
-var Text: UnicodeString; Native: string; I, J, Width, Count: Integer;
+var Text: UnicodeString; I: Integer; Lines: TList<Integer>;
+  {$IFDEF FPC}Native: string; J, Width, Count: Integer;{$ENDIF}
 begin
   inherited Create;
   FFileName := Buffer.FileName; FSourceId := Buffer.SourceId;
   FNativeLength := Buffer.PhysicalLength;
-  SetString(Native, Buffer.Buf, FNativeLength);
-  {$IFDEF FPC}Text := UTF8Decode(Native);{$ELSE}Text := Native;{$ENDIF}
+  {$IFDEF FPC}
+  SetString(Native, Buffer.Buf, FNativeLength); Text := UTF8Decode(Native);
   SetLength(FOffsets, FNativeLength + 1);
   I := 0; Count := 0;
   while I < FNativeLength do
   begin
     Width := 1;
-    {$IFDEF FPC}
     if (Ord(Native[I+1]) and $E0) = $C0 then Width := 2
     else if (Ord(Native[I+1]) and $F0) = $E0 then Width := 3
     else if (Ord(Native[I+1]) and $F8) = $F0 then Width := 4;
-    {$ENDIF}
     for J := 0 to Width - 1 do
       if I+J < FNativeLength then FOffsets[I+J] := Count;
     Inc(I, Width);
-    {$IFDEF FPC}if Width = 4 then Inc(Count,2) else{$ENDIF} Inc(Count);
+    if Width = 4 then Inc(Count,2) else Inc(Count);
   end;
   FOffsets[FNativeLength] := Count;
-  SetLength(FLines, Length(Text) + 1); FLines[0] := 0; Count := 1; I := 1;
-  while I <= Length(Text) do
-  begin
-    if Text[I] = #13 then
+  {$ELSE}
+  // Delphi buffers already count UTF-16 units: no identity offset table is needed.
+  SetString(Text,Buffer.Buf,FNativeLength);
+  {$ENDIF}
+  Lines:=TList<Integer>.Create;
+  try
+    Lines.Add(0); I:=1;
+    while I <= Length(Text) do
     begin
-      if (I < Length(Text)) and (Text[I+1] = #10) then Inc(I);
-      FLines[Count] := I; Inc(Count);
-    end
-    else if Text[I] = #10 then begin FLines[Count] := I; Inc(Count); end;
-    Inc(I);
-  end;
-  SetLength(FLines, Count);
+      if Text[I] = #13 then
+      begin
+        if (I < Length(Text)) and (Text[I+1] = #10) then Inc(I);
+        Lines.Add(I);
+      end
+      else if Text[I] = #10 then Lines.Add(I);
+      Inc(I);
+    end;
+    FLines:=Lines.ToArray;
+  finally Lines.Free; end;
 end;
 
 procedure TSourceDocument.Position(Offset: Integer; out Line, Character: Integer);
@@ -212,7 +219,11 @@ begin
   if Finish < Start then Finish := Start;
   if Finish > FNativeLength then Finish := FNativeLength;
   Result.FileName := FFileName; Result.SourceId := FSourceId;
+  {$IFDEF FPC}
   Result.StartOffset := FOffsets[Start]; Result.EndOffset := FOffsets[Finish];
+  {$ELSE}
+  Result.StartOffset := Start; Result.EndOffset := Finish;
+  {$ENDIF}
   Position(Result.StartOffset, Result.StartLine, Result.StartCharacter);
   Position(Result.EndOffset, Result.EndLine, Result.EndCharacter);
   Result.StartSequence := 0; Result.EndSequence := 0;
@@ -234,6 +245,13 @@ end;
 
 procedure TSourceTracker.Reset;
 begin FDocuments.Clear; FConsumed.Clear; FPending.Clear; end;
+
+procedure TSourceTracker.Release;
+begin
+  Reset;
+  FConsumed.Capacity:=0; FPending.Capacity:=0;
+  FDocuments.TrimExcess;
+end;
 
 function TSourceTracker.Document: TSourceDocument;
 begin
@@ -295,20 +313,43 @@ begin
 end;
 
 function TSourceTracker.Ranges(Start: Integer; IncludeCurrent: Boolean): TSourceSpans;
-var Values: TSourceSpans; I, Count: Integer;
-begin
-  SetLength(Result,0);
-  if (Start < 0) or (Start >= FConsumed.Count) then Exit;
-  Count:=FConsumed.Count-Start;
-  if IncludeCurrent then Inc(Count,FPending.Count+1);
-  SetLength(Values,Count);
-  for I := Start to FConsumed.Count-1 do Values[I-Start] := FConsumed[I];
-  if IncludeCurrent then
+var I: Integer; Items: TList<TSourceSpan>;
+  procedure Append(const Item: TSourceSpan);
+  var Previous: TSourceSpan;
   begin
-    for I:=0 to FPending.Count-1 do Values[FConsumed.Count-Start+I]:=FPending[I];
-    Values[High(Values)]:=Current;
+    if not Item.IsValid then Exit;
+    if Items.Count>0 then
+    begin
+      Previous:=Items[Items.Count-1];
+      if (Previous.SourceId=Item.SourceId) and (Previous.FileName=Item.FileName) and
+        (Item.StartOffset>=Previous.StartOffset) then
+      begin
+        if Item.EndOffset>Previous.EndOffset then
+        begin
+          Previous.EndOffset:=Item.EndOffset; Previous.EndLine:=Item.EndLine;
+          Previous.EndCharacter:=Item.EndCharacter;
+        end;
+        if Item.EndSequence>Previous.EndSequence then Previous.EndSequence:=Item.EndSequence;
+        Items[Items.Count-1]:=Previous; Exit;
+      end;
+    end;
+    Items.Add(Item);
   end;
-  Result := MergeSourceSpans(Values);
+begin
+  Result:=nil;
+  if (Start<0) or (Start>=FConsumed.Count) then Exit;
+  // Consumed tokens and committed boundaries already follow parse order.
+  // Retain only merged physical segments rather than copying/sorting all tokens.
+  Items:=TList<TSourceSpan>.Create;
+  try
+    for I:=Start to FConsumed.Count-1 do Append(FConsumed[I]);
+    if IncludeCurrent then
+    begin
+      for I:=0 to FPending.Count-1 do Append(FPending[I]);
+      Append(Current);
+    end;
+    Result:=Items.ToArray;
+  finally Items.Free; end;
 end;
 
 end.

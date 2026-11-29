@@ -11,6 +11,10 @@ Optional [AST scope/import graphs](SCOPE-GRAPH.md) preserve declaration identity
 sections, visibility and available type/ancestor edges. Snapshots are portable and
 independent of the parser and AST lifetime.
 
+
+[Parser memory ownership and profiling](MEMORY.md) cover bounded per-run string reuse,
+released range-tracking scratch data and independent AST/clone lifetimes.
+
 This maintained fork integrates current upstream syntax fixes and selected
 community contributions. See [upstream compatibility and attribution](UPSTREAM.md)
 for supported changes and API notes.

@@ -1,0 +1,1 @@
+type TSecondIncluded = class end;

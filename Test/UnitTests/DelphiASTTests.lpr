@@ -3,6 +3,7 @@ program DelphiASTTests;
 {$MODE DELPHI}
 
 uses
+  {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils,
   DelphiAST.Tests,
   DelphiAST.TestFramework;

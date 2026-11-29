@@ -113,6 +113,7 @@ function MakeUnicodeFixtureTree: TSyntaxNode;
 var
   Child: TValuedSyntaxNode;
   I: Integer;
+  {$IFDEF FPC}Bytes:UTF8String;NativeText:string;{$ENDIF}
 begin
   Result := TSyntaxNode.Create(ntUnit);
   try
@@ -124,7 +125,11 @@ begin
       SetFixturePosition(Child);
       if I = 0 then
         {$IFDEF FPC}
-        Child.Value := string(UTF8Encode(CShortUnicode))
+        begin
+          Bytes:=UTF8Encode(CShortUnicode);
+          SetString(NativeText,PAnsiChar(Bytes),Length(Bytes));
+          Child.Value:=NativeText;
+        end
         {$ELSE}
         Child.Value := string(CShortUnicode)
         {$ENDIF}

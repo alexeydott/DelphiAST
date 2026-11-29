@@ -100,7 +100,11 @@ function U16(const Text: string): UnicodeString;
 begin {$IFDEF FPC}Result:=UTF8Decode(Text);{$ELSE}Result:=Text;{$ENDIF} end;
 
 function Native(const Text: UnicodeString): string;
-begin {$IFDEF FPC}Result:=string(UTF8Encode(Text));{$ELSE}Result:=Text;{$ENDIF} end;
+{$IFDEF FPC}var Bytes:UTF8String;{$ENDIF}
+begin
+  {$IFDEF FPC}Bytes:=UTF8Encode(Text);SetString(Result,PAnsiChar(Bytes),Length(Bytes));
+  {$ELSE}Result:=Text;{$ENDIF}
+end;
 
 function Slice(Node: TSyntaxNode; const Text: string): string;
 var Spans: TSourceSpans;

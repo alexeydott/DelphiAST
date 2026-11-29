@@ -281,3 +281,19 @@ Typed empty record initializers use `ntRecordConstant` without an operand tree.
 Empty untyped/grouped expressions still fail, and declared-type compatibility
 remains a compiler-semantic concern. These local repairs preserve full body
 coverage under the stricter identifier/expression checks.
+
+### Contextual types, ordinal tags and FPC-host portability
+
+Local repairs keep `Reference` as an ordinary type name except before `to`,
+and predefined `AnsiString`/`UnicodeString` aliases as identifiers with their
+extended type-token metadata. Object instance `var` sections and `reintroduce`
+directives use existing field/method AST handling. Inline enum/subrange variant
+record tags retain the real type subtree and discriminator-name selection;
+ordinary named-tag metadata remains compatible.
+
+FPC-host adaptations select stable/new comparer signatures, use the existing
+byte-aware identifier path, and avoid inlining complex node-stack finalization
+that triggers a compiler internal error. Source reads and binary metadata reads
+retain UTF-8 bytes on Windows without an implicit ANSI-codepage conversion.
+These changes preserve the library's Delphi parsing contract and do not install
+a source-compiler replacement-macro or dialect emulation layer.

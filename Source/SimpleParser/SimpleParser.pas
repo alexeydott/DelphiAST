@@ -1873,7 +1873,7 @@ procedure TmwSimplePasPar.ObjectMethodDirective;
 begin
   while ExID in [ptAbstract, ptCdecl, ptDynamic, ptExport, ptExternal, ptFar,
     ptMessage, ptNear, ptOverload, ptPascal, ptRegister, ptSafeCall, ptStdCall, ptWinApi, ptExtdecl,
-    ptVirtual, ptDeprecated, ptLibrary, ptPlatform, ptStatic, ptInline] do
+    ptVirtual, ptDeprecated, ptLibrary, ptPlatform, ptStatic, ptInline, ptReintroduce] do
   begin
     ProceduralDirective;
     if TokenID = ptSemiColon then Semicolon;
@@ -2397,7 +2397,18 @@ begin
     Identifier;
     Expected(ptColon);
   end;
-  TypeID;
+  case TokenID of
+    ptRoundOpen: EnumeratedType;
+    ptIdentifier:
+      begin
+        InitAhead;
+        AheadParse.NextToken;
+        AheadParse.SimpleExpression;
+        if AheadParse.TokenID = ptDotDot then SubrangeType else TypeID;
+      end;
+  else
+    SubrangeType;
+  end;
 end;
 
 
@@ -4161,7 +4172,7 @@ procedure TmwSimplePasPar.ObjectMemberList;
 begin
   ObjectVisibility;
   while TokenID in [ptConstructor, ptDestructor, ptFunction, ptIdentifier,
-    ptProcedure, ptProperty, ptConst, ptType, ptClass] do
+    ptProcedure, ptProperty, ptConst, ptType, ptClass, ptVar] do
   begin
     case TokenID of
       ptIdentifier:
@@ -4170,7 +4181,7 @@ begin
         ObjectMethodHeading;
       ptProperty:
         ObjectProperty;
-      ptConst, ptClass:
+      ptConst, ptClass, ptVar:
         // Object constants and class members share class/record boundaries.
         ClassMethodOrProperty;
       ptType:
@@ -4327,7 +4338,7 @@ begin
       begin
         NextToken;
       end;
-    ptWideString:
+    ptWideString, ptUnicodeString:
       begin
         NextToken;
       end;
@@ -4635,7 +4646,9 @@ begin
       end;
   else
     begin
-      if ExID = ptReference then
+      // "reference" remains a legal type name when it is not followed by "to".
+      Lexer.InitAhead;
+      if (ExID = ptReference) and (Lexer.AheadTokenID = ptTo) then
         AnonymousMethodType
       else
         TypeKind;

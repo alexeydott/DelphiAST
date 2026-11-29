@@ -1219,7 +1219,6 @@ function TmwBasePasLex.Func130: TptTokenKind;
 begin
   Result := ptIdentifier;
   if KeyComp('AnsiString') then begin
-    Result:= ptString;
     FExID := ptAnsiString;
   end;
 end;
@@ -1264,7 +1263,6 @@ function TmwBasePasLex.Func158: TptTokenKind;
 begin
   Result := ptIdentifier;
   if KeyComp('Unicodestring') then begin
-    Result := ptString;
     FExID:= ptUnicodeString;
   end;
 end;
@@ -2307,7 +2305,7 @@ end;
 
 function TmwBasePasLex.IsIdentifiers(AChar: Char): Boolean;
 begin
-  {$IF DECLARED(TCharHelper)}
+  {$IF DECLARED(TCharHelper) AND NOT DEFINED(FPC)}
   Result := AChar.IsLetterOrDigit or (AChar = '_')
     or ((Ord(AChar) > 127) and not AChar.IsHighSurrogate and not AChar.IsLowSurrogate);
   {$ELSE}
@@ -3440,7 +3438,7 @@ end;
 function TmwBasePasLex.GetIsStringType: Boolean;
 begin
   if FTokenID = ptIdentifier then
-    Result := FExID in [ptAnsiString, ptWideString]
+    Result := FExID in [ptAnsiString, ptShortString, ptWideString, ptUnicodeString]
   else
     Result := FTokenID in [ptString, ptStringConst];
 end;

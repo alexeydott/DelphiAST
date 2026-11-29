@@ -4,6 +4,14 @@
 
 ### Added
 
+- Anonymous context triage for 774 unresolved inputs: 14 now produce AST symbols;
+  760 remain classified by dialect, required context or input validity. A full
+  72,304-input repeat completes without audit process crashes/timeouts or internal
+  stack/assertion diagnostics. Consumer strict-include validation distinguishes
+  missing dependencies from parser defects; the core callback contract is unchanged.
+- Cross-host regression checks: 175 tests per Delphi Win32/Win64 and Windows FPC
+  3.3.1 build, plus 2,544 deterministic grammar/mutation cases per Delphi/FPC build.
+
 - Anonymized validation evidence for 72,304 unique Pascal source inputs
   (approximately 1.95 GB raw bytes) across six source suffixes. Private corpus
   details remain outside version control.
@@ -35,6 +43,17 @@
 - `.vsdcache` exclusions for Delphi language-tooling caches.
 
 ### Fixed
+
+- Keep `Reference` as a type identifier unless followed by `to`; treat predefined
+  `AnsiString`/`UnicodeString` aliases as ordinary identifiers where allowed.
+- Parse object instance `var` sections and `reintroduce` directives.
+- Preserve inline enum/subrange variant-record tag types, name selections and
+  cloned subtrees instead of treating every discriminator as a named type.
+- Support newer FPC comparer signatures alongside stable versions, avoid the
+  complex node-stack finalizer's FPC inliner failure, and use the byte-aware
+  identifier path when compiling with FPC.
+- Preserve UTF-8 bytes when reading source text and binary string metadata on
+  Windows FPC; avoid implicit conversion through the active ANSI codepage.
 
 - Treat `sealed` as a contextual identifier while retaining the class modifier;
   preserve complete implementation parsing at qualified member uses.

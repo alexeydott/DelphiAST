@@ -38,7 +38,8 @@ type
 
     procedure Clear; inline;
     function Peek: TSyntaxNode; inline;
-    function Pop: TSyntaxNode; inline;
+    // Inlining managed source-frame finalization triggers an FPC compiler ICE.
+    function Pop: TSyntaxNode;
     function SuspendTop: TSyntaxNode;
     procedure RestoreTop(Node: TSyntaxNode);
 
@@ -3483,19 +3484,32 @@ end;
 
 procedure TPasSyntaxTreeBuilder.RecordVariantTag;
 var
-  Temp: TSyntaxNode;
+  Temp, NameNode, TypeNode: TSyntaxNode;
 begin
   Temp:= FStack.Push(ntVariantTag);
   try
+    Lexer.Lexer.InitAhead;
+    if Lexer.Lexer.AheadTokenID=ptColon then
+      Temp.SelectionSpan:=Lexer.SourceTracker.Current;
     inherited;
-    if Temp.ChildCount = 2 then begin
-      Temp.Attribute[anName]:= Temp.ChildNode[0].Attribute[anName];
-      Temp.Attribute[anType]:= Temp.ChildNode[1].Attribute[anName];
-      Temp.DeleteChild(Temp.ChildNode[1]);
-    end else begin
-      Temp.Attribute[anType]:= Temp.ChildNode[0].Attribute[anName];
+    NameNode:=Temp.FindNode(ntIdentifier);
+    TypeNode:=Temp.FindNode(ntType);
+    if Assigned(NameNode) then
+    begin
+      Temp.Attribute[anName]:=NameNode.Attribute[anName];
+      Temp.DeleteChild(NameNode);
     end;
-    Temp.DeleteChild(Temp.ChildNode[0]);
+    if Assigned(TypeNode) then
+    begin
+      if TypeNode.HasAttribute(anName) then
+      begin
+        Temp.Attribute[anType]:=TypeNode.Attribute[anName];
+        Temp.DeleteChild(TypeNode);
+      end
+      else
+        // Anonymous ordinal definitions carry real syntax, not a type name.
+        Temp.Attribute[anType]:=TypeNode.Attribute[anType];
+    end;
   finally
     FStack.Pop;
   end;

@@ -1,6 +1,11 @@
 ﻿unit DelphiAST.ProjectIndexer;
 
-{$IFDEF FPC}{$MODE DELPHI}{$ENDIF}
+{$IFDEF FPC}
+{$MODE DELPHI}
+{$IF FPC_FULLVERSION < 30301}
+{$DEFINE AST_CONSTREF_COMPARER}
+{$ENDIF}
+{$ENDIF}
 
 interface
 
@@ -146,24 +151,24 @@ uses
 type
   {$IFDEF FPC}
   TUnitNameEqualityComparer = class(TEqualityComparer<string>)
-    function Equals(constref Left, Right: string): Boolean; override;
-    function GetHashCode(constref Value: string): UInt32; override;
+    function Equals({$IFDEF AST_CONSTREF_COMPARER}constref{$ELSE}const{$ENDIF} Left, Right: string): Boolean; override;
+    function GetHashCode({$IFDEF AST_CONSTREF_COMPARER}constref{$ELSE}const{$ENDIF} Value: string): UInt32; override;
   end;
   {$ENDIF}
   TUnitInfoComparer = class(TComparer<TProjectIndexer.TUnitInfo>)
-    function Compare({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Left, Right: TProjectIndexer.TUnitInfo): Integer; override;
+    function Compare({$IFDEF AST_CONSTREF_COMPARER}constref{$ELSE}const{$ENDIF} Left, Right: TProjectIndexer.TUnitInfo): Integer; override;
   end;
   TIncludeInfoComparer = class(TComparer<TProjectIndexer.TIncludeFileInfo>)
-    function Compare({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Left, Right: TProjectIndexer.TIncludeFileInfo): Integer; override;
+    function Compare({$IFDEF AST_CONSTREF_COMPARER}constref{$ELSE}const{$ENDIF} Left, Right: TProjectIndexer.TIncludeFileInfo): Integer; override;
   end;
 
 {$IFDEF FPC}
-function TUnitNameEqualityComparer.Equals(constref Left, Right: string): Boolean;
+function TUnitNameEqualityComparer.Equals({$IFDEF AST_CONSTREF_COMPARER}constref{$ELSE}const{$ENDIF} Left, Right: string): Boolean;
 begin
   Result := LowerCase(Left) = LowerCase(Right);
 end;
 
-function TUnitNameEqualityComparer.GetHashCode(constref Value: string): UInt32;
+function TUnitNameEqualityComparer.GetHashCode({$IFDEF AST_CONSTREF_COMPARER}constref{$ELSE}const{$ENDIF} Value: string): UInt32;
 begin
   Result := TEqualityComparer<string>.Default.GetHashCode(LowerCase(Value));
 end;
@@ -201,12 +206,12 @@ begin
   {$ENDIF}
 end;
 
-function TUnitInfoComparer.Compare({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Left, Right: TProjectIndexer.TUnitInfo): Integer;
+function TUnitInfoComparer.Compare({$IFDEF AST_CONSTREF_COMPARER}constref{$ELSE}const{$ENDIF} Left, Right: TProjectIndexer.TUnitInfo): Integer;
 begin
   Result := CompareNames(Left.Name, Right.Name);
 end;
 
-function TIncludeInfoComparer.Compare({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Left, Right: TProjectIndexer.TIncludeFileInfo): Integer;
+function TIncludeInfoComparer.Compare({$IFDEF AST_CONSTREF_COMPARER}constref{$ELSE}const{$ENDIF} Left, Right: TProjectIndexer.TIncludeFileInfo): Integer;
 begin
   Result := CompareNames(Left.Name, Right.Name);
 end;

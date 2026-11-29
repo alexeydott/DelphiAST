@@ -1,6 +1,11 @@
 ﻿unit DelphiAST.Source;
 
-{$IFDEF FPC}{$MODE DELPHI}{$ENDIF}
+{$IFDEF FPC}
+{$MODE DELPHI}
+{$IF FPC_FULLVERSION < 30301}
+{$DEFINE AST_CONSTREF_COMPARER}
+{$ENDIF}
+{$ENDIF}
 
 interface
 
@@ -89,7 +94,10 @@ begin
     if UTF8Encode(Text)<>U8 then Text:=Encoding.GetString(Bytes);
   end
   else Text:=Encoding.GetString(Bytes,Preamble,Length(Bytes)-Preamble);
-  {$IFDEF FPC}Result:=string(UTF8Encode(Text));{$ELSE}Result:=string(Text);{$ENDIF}
+  {$IFDEF FPC}
+  U8:=UTF8Encode(Text);
+  SetString(Result,PAnsiChar(U8),Length(U8));
+  {$ELSE}Result:=string(Text);{$ENDIF}
 end;
 
 function ReadSourceFile(const FileName: string): string;
@@ -101,10 +109,10 @@ end;
 
 type
   TSpanComparer = class(TComparer<TSourceSpan>)
-    function Compare({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Left, Right: TSourceSpan): Integer; override;
+    function Compare({$IFDEF AST_CONSTREF_COMPARER}constref{$ELSE}const{$ENDIF} Left, Right: TSourceSpan): Integer; override;
   end;
 
-function TSpanComparer.Compare({$IFDEF FPC}constref{$ELSE}const{$ENDIF} Left, Right: TSourceSpan): Integer;
+function TSpanComparer.Compare({$IFDEF AST_CONSTREF_COMPARER}constref{$ELSE}const{$ENDIF} Left, Right: TSourceSpan): Integer;
 begin
   if Left.StartSequence < Right.StartSequence then Exit(-1);
   if Left.StartSequence > Right.StartSequence then Exit(1);

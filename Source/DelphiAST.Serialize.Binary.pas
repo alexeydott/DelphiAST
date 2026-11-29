@@ -340,7 +340,7 @@ begin
     // The parser's FPC strings contain UTF-8. Keep those bytes instead of
     // routing them through the process-dependent ANSI code page.
     unicodeText := UTF8Decode(u8);
-    str := string(u8);
+    SetString(str,PAnsiChar(u8),Length(u8));
     {$ELSE}
     unicodeText := UTF8ToUnicodeString(u8);
     str := string(unicodeText);

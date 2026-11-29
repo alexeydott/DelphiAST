@@ -1,4 +1,4 @@
-﻿[![](https://tokei.rs/b1/github/RomanYankovsky/DelphiAST?category=lines)](https://github.com/RomanYankovsky/DelphiAST) [![](https://tokei.rs/b1/github/RomanYankovsky/DelphiAST?category=code)](https://github.com/RomanYankovsky/DelphiAST) [![](https://tokei.rs/b1/github/RomanYankovsky/DelphiAST?category=files)](https://github.com/RomanYankovsky/DelphiAST)
+[![](https://tokei.rs/b1/github/RomanYankovsky/DelphiAST?category=lines)](https://github.com/RomanYankovsky/DelphiAST) [![](https://tokei.rs/b1/github/RomanYankovsky/DelphiAST?category=code)](https://github.com/RomanYankovsky/DelphiAST) [![](https://tokei.rs/b1/github/RomanYankovsky/DelphiAST?category=files)](https://github.com/RomanYankovsky/DelphiAST)
 
 ### Abstract Syntax Tree Builder for Delphi
 
@@ -37,6 +37,17 @@ including namespace-qualified types, and empty anonymous-method invocations.
 Old-style `object` types support nested constants/types and class members. Their
 methods and properties retain distinct AST nodes, name selections and source ranges for
 indexing and scope/import graphs.
+
+`Reference` remains an ordinary type name unless followed by `to`.
+Predefined `AnsiString`/`UnicodeString` aliases can be used as ordinary identifiers.
+Objects accept instance `var` sections and `reintroduce`; inline ordinal
+variant-record tags retain their type subtree and discriminator-name selection.
+
+FPC-host builds handle both stable and newer comparer signatures and preserve
+UTF-8 source/binary metadata on Windows without ANSI-codepage conversion.
+Complex source-frame finalization avoids an FPC inliner compiler failure.
+These portability repairs do not imply support for every FPC syntax extension,
+replacement macro, language mode or source compiler context.
 
 Conditional `SizeOf` expressions use selected-target built-in type sizes.
 Unsupported layouts remain diagnostic, and include nesting is bounded even
@@ -94,6 +105,21 @@ consumer extraction passes complete without process crashes, audit timeouts or
 internal stack/assertion diagnostics. Missing indexable symbols are classified
 separately from failed parsing; this does not establish compiler compatibility
 for every input or dialect. Input hashes remain unchanged.
+
+A focused review of **774** previously unresolved inputs recovered AST symbols
+from **14** inputs (**13** complete parses and **1** consumer interface recovery).
+The other **760** are classified by dialect, missing context, negative fixtures
+and incomplete/foreign input. A repeated consumer audit yields symbols for
+**52,025** of the **72,304** selected inputs. Compared with the earlier permissive
+include policy, **15** inputs gain extraction and **4,315** lose extraction because
+the consumer now diagnoses unavailable required includes instead of silently
+skipping them. The core custom include-handler callback contract is unchanged.
+These counts include partial recovery and are not compiler compatibility claims.
+
+The anonymous headless suite passes **175** checks under Delphi Win32, Delphi
+Win64 and FPC 3.3.1 on Windows. A deterministic grammar/mutation run checks
+**2,544** cases with each of the Delphi and FPC host builds, without unexpected
+failures. Original corpus hashes remain unchanged; detailed evidence stays local.
 
 In an independent anonymous **100,000-element typed-constant** example, peak
 working set fell from approximately **135 MB to 89 MB (34%)**, and sampled

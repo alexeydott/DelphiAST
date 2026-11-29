@@ -1,10 +1,15 @@
 [![](https://tokei.rs/b1/github/RomanYankovsky/DelphiAST?category=lines)](https://github.com/RomanYankovsky/DelphiAST) [![](https://tokei.rs/b1/github/RomanYankovsky/DelphiAST?category=code)](https://github.com/RomanYankovsky/DelphiAST) [![](https://tokei.rs/b1/github/RomanYankovsky/DelphiAST?category=files)](https://github.com/RomanYankovsky/DelphiAST)
+
 ### Abstract Syntax Tree Builder for Delphi
 
 Physical source ranges use UTF-16 coordinates and ordered include-file segments,
 with distinct declaration-name selections. Cloning and binary format 1.0.2
 preserve this metadata; older 1.0.1 caches remain readable with unknown ranges.
 See [source ranges](SOURCE-RANGES.md) for boundaries, snapshot ownership and XML output.
+
+Optional [AST scope/import graphs](SCOPE-GRAPH.md) preserve declaration identity, lexical scopes,
+sections, visibility and available type/ancestor edges. Snapshots are portable and
+independent of the parser and AST lifetime.
 
 This maintained fork integrates current upstream syntax fixes and selected
 community contributions. See [upstream compatibility and attribution](UPSTREAM.md)

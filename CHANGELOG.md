@@ -4,6 +4,8 @@
 
 ### Added
 
+- Optional portable AST scope/import snapshots with declaration identity, lexical
+  nesting, visibility, ordered imports and available type/ancestor edges.
 - Physical source spans and name selections with half-open UTF-16 offsets and
   positions, ordered include occurrences, preserved cloning and binary 1.0.2
   serialization. Optional XML range elements retain the default XML layout.

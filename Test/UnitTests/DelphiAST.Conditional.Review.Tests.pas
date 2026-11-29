@@ -176,6 +176,54 @@ begin
   end;
 end;
 
+procedure TestTargetSizeOf;
+const Unsupported: array[0..6] of string = (
+  'SizeOf(Pointer) = 8', 'SizeOf(Extended) = 8',
+  'SizeOf(TUnresolved) = 0', 'SizeOf() = 0', 'SizeOf(Integer = 4',
+  'SizeOf(Other.Integer) = 4', 'SizeOf(System.) = 4');
+
+  function TargetSymbols(const Defines: array of string; const Expression: string): string;
+  var Lexer: TmwBasePasLex; Define: string;
+  begin
+    Lexer := TmwBasePasLex.Create;
+    try
+      Lexer.InitDefinesForCompilerVersion(36);
+      for Define in Defines do Lexer.AddDefine(Define);
+      Lexer.Origin := '{$IF ' + Expression + '}yes{$ELSE}no{$ENDIF}';
+      Result := ReadSymbols(Lexer);
+    finally Lexer.Free; end;
+  end;
+
+var Rejected: Boolean; Expression: string;
+begin
+  AssertEquals('yes', TargetSymbols(['WIN32','MSWINDOWS','CPUX86','CPU32BITS'],
+    '(SizeOf(Pointer) = 4) and (SizeOf(NativeInt) = 4) and ' +
+    '(SizeOf(LongInt) = 4) and (SizeOf(Extended) = 10)'));
+  AssertEquals('yes', TargetSymbols(['WIN64','MSWINDOWS','CPUX64','CPU64BITS'],
+    '(SizeOf(System.Pointer) = 8) and (SizeOf(NativeUInt) = 8) and ' +
+    '(SizeOf(LongWord) = 4) and (SizeOf(Extended) = 8)'));
+  AssertEquals('yes', TargetSymbols(['LINUX','POSIX','CPUX64','CPU64BITS'],
+    '(SizeOf(Pointer) = 8) and (SizeOf(LongInt) = 8) and (SizeOf(Extended) = 16)'));
+  AssertEquals('yes', TargetSymbols(['MACOS','POSIX','CPUARM64','CPU64BITS'],
+    '(SizeOf(Pointer) = 8) and (SizeOf(LongWord) = 8) and (SizeOf(Extended) = 8)'));
+  AssertEquals('yes', TargetSymbols(['ANDROID','POSIX','CPUARM32','CPU32BITS'],
+    '(SizeOf(Pointer) = 4) and (SizeOf(LongInt) = 4) and (SizeOf(Extended) = 8)'));
+  AssertEquals('yes', TargetSymbols([], '(SizeOf(Byte) = 1) and (SizeOf(Word) = 2) and ' +
+    '(SizeOf(Integer) = 4) and (SizeOf(Int64) = 8) and (SizeOf(System.Char) = 2)'));
+  AssertEquals('no', TargetSymbols([], 'FALSE and (SizeOf(TUnresolved) > 0)'));
+  for Expression in Unsupported do
+  begin
+    Rejected := False;
+    try TargetSymbols([], Expression);
+    except on EConditionalExpressionError do Rejected := True; end;
+    AssertTrue(Rejected, 'SIZEOF must not guess an unknown size: ' + Expression);
+  end;
+  Rejected := False;
+  try TargetSymbols(['CPU32BITS','CPU64BITS'], 'SizeOf(Pointer) = 8');
+  except on EConditionalExpressionError do Rejected := True; end;
+  AssertTrue(Rejected, 'Conflicting target bitness must fail');
+end;
+
 procedure TestDeclaredResolver;
 var
   Scope: TDeclarationScope;
@@ -520,6 +568,7 @@ begin
   RunTest('Conditional.StreamSourceFileName', TestStreamSourceFileName);
   RunTest('Conditional.BooleanPrecedence', TestBooleanPrecedence);
   RunTest('Conditional.NumericComparisons', TestNumericComparisons);
+  RunTest('Conditional.TargetSizeOf', TestTargetSizeOf);
   RunTest('Conditional.DeclaredResolver', TestDeclaredResolver);
   RunTest('Conditional.DeclaredRequiresScope', TestDeclaredRequiresScope);
   RunTest('Conditional.ElseIfBranches', TestElseIfBranches);

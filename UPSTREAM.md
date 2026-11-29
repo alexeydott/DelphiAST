@@ -174,3 +174,16 @@ declaration in a condition that must be evaluated raises
 `ESyntaxTreeException`. Unsupported active expressions also fail explicitly.
 There is no built-in declaration symbol table, and conditional defines do not
 substitute for declarations.
+
+`SIZEOF` accepts built-in scalar types, `Pointer`, `NativeInt` and `NativeUInt`,
+including `System.` qualification. Platform-dependent sizes come from the
+selected CPU/OS defines, not the parser executable. This covers Windows,
+POSIX integer sizes and the documented target-specific `Extended` sizes.
+Unknown types and unresolved target layouts remain explicit diagnostics.
+See the [type layout](https://docwiki.embarcadero.com/RADStudio/Athens/en/Internal_Data_Formats_%28Delphi%29)
+and [Extended](https://docwiki.embarcadero.com/Libraries/Athens/en/System.Extended) contracts.
+
+Include expansion limits the active nesting stack to 64 includes. Guarded
+re-entry and subsequent independent inclusions remain supported. With conditional
+processing disabled, recursive active includes are rejected explicitly; include
+guards cannot terminate recursion in that mode.

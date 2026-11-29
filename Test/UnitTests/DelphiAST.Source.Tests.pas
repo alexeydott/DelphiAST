@@ -26,7 +26,52 @@ begin
   else if IncludeName='fields.inc' then Content:='FValue: Integer;'
   else if IncludeName='empty.inc' then Content:=''
   else if IncludeName='repeat.inc' then Content:='const Repeated = 1;'
+  else if IncludeName='self.inc' then Content:='{$I self.inc}'
+  else if IncludeName='cycle-a.inc' then Content:='{$I cycle-b.inc}'
+  else if IncludeName='cycle-b.inc' then Content:='{$I cycle-a.inc}'
+  else if IncludeName='guarded.inc' then
+    Content:='{$IFNDEF INCLUDED}{$DEFINE INCLUDED}{$I guarded.inc}const Guarded = 1;{$ENDIF}'
   else Result:=False;
+end;
+
+function Parse(Builder: TPasSyntaxTreeBuilder; const Text: string): TSyntaxNode; forward;
+
+procedure TestBoundedIncludeNesting;
+const RecursiveNames: array[0..1] of string = ('self.inc', 'cycle-a.inc');
+var Builder: TPasSyntaxTreeBuilder; Root: TSyntaxNode;
+  IncludeName: string; Rejected: Boolean;
+begin
+  Builder := TPasSyntaxTreeBuilder.Create;
+  try
+    Builder.IncludeHandler := TIncludes.Create;
+    for IncludeName in RecursiveNames do
+    begin
+      Rejected := False;
+      Root := nil;
+      try
+        Root := Parse(Builder, 'unit Example; interface {$I ' + IncludeName + '} implementation end.');
+      except on E: Exception do
+        begin Rejected := True; AssertContains('Include nesting limit', E.Message); end;
+      end;
+      Root.Free;
+      AssertTrue(Rejected, 'Recursive includes must fail within a bounded stack');
+    end;
+    Root := Parse(Builder, 'unit Example; interface {$I guarded.inc} implementation end.');
+    try AssertEquals(1, CountDescendants(Root, ntConstant), 'Guarded self-inclusion remains legal');
+    finally Root.Free; end;
+    Builder.UseDefines := False;
+    Rejected := False;
+    try
+      Root := Parse(Builder, 'unit Example; interface {$I guarded.inc} implementation end.');
+      Root.Free;
+    except on E: Exception do
+      begin Rejected := True; AssertContains('Recursive include', E.Message); end;
+    end;
+    AssertTrue(Rejected, 'Recovery without defines must also bound include expansion');
+    Builder.UseDefines := True;
+    Root := Parse(Builder, 'unit Example; interface implementation end.');
+    Root.Free;
+  finally Builder.Free; end;
 end;
 
 function Parse(Builder: TPasSyntaxTreeBuilder; const Text: string): TSyntaxNode;
@@ -317,6 +362,7 @@ end;
 
 procedure RunSourceTests;
 begin
+  RunTest('Source.BoundedIncludeNesting',TestBoundedIncludeNesting);
   RunTest('Source.TokenAndDeclarationRanges',TestTokenAndDeclarationRanges);
   RunTest('Source.ImplementationRanges',TestImplementationRanges);
   RunTest('Source.LookaheadAndIncludes',TestLookaheadAndIncludes);

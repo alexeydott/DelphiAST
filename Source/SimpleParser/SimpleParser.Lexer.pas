@@ -1799,7 +1799,7 @@ end;
 function TmwBasePasLex.EvaluateConditionalExpression(const AParams: string): Boolean;
 type
   TExpressionToken = (etEnd, etIdentifier, etNumber, etOpen, etClose,
-    etCompare, etPlus, etMinus);
+    etCompare, etPlus, etMinus, etDot);
   TValueKind = (vkBoolean, vkInteger, vkReal);
   TExpressionValue = record
     Kind: TValueKind;
@@ -1839,6 +1839,7 @@ var
       ')': begin TokenKind := etClose; Inc(Position); end;
       '+': begin TokenKind := etPlus; Inc(Position); end;
       '-': begin TokenKind := etMinus; Inc(Position); end;
+      '.': begin TokenKind := etDot; Inc(Position); end;
       '=', '<', '>':
         begin
           TokenKind := etCompare;
@@ -1902,6 +1903,55 @@ var
   end;
 
   function ParseExpression(Evaluate: Boolean): TExpressionValue; forward;
+
+  function BuiltinSize(const Identifier: string): Integer;
+  var
+    Name: string;
+    Bits32, Bits64, WindowsTarget, ArmTarget: Boolean;
+  begin
+    Name := Identifier;
+    if Copy(Name, 1, 7) = 'SYSTEM.' then Delete(Name, 1, 7);
+    if (Name = 'BYTE') or (Name = 'SHORTINT') or (Name = 'BOOLEAN') or
+       (Name = 'BYTEBOOL') or (Name = 'ANSICHAR') then Exit(1);
+    if (Name = 'WORD') or (Name = 'SMALLINT') or (Name = 'WORDBOOL') or
+       (Name = 'WIDECHAR') then Exit(2);
+    if Name = 'CHAR' then
+    begin
+      if FTargetCompilerVersion >= 20 then Exit(2) else Exit(1);
+    end;
+    if (Name = 'INTEGER') or (Name = 'CARDINAL') or (Name = 'FIXEDINT') or
+       (Name = 'FIXEDUINT') or (Name = 'LONGBOOL') or (Name = 'SINGLE') then Exit(4);
+    if (Name = 'INT64') or (Name = 'UINT64') or (Name = 'DOUBLE') or
+       (Name = 'CURRENCY') or (Name = 'COMP') then Exit(8);
+    // Never use SizeOf from the host executable for a selected target.
+    Bits32 := IsDefined('CPU32BITS') or IsDefined('WIN32') or
+      IsDefined('CPUX86') or IsDefined('CPU386') or IsDefined('CPUARM32');
+    Bits64 := IsDefined('CPU64BITS') or IsDefined('WIN64') or
+      IsDefined('CPUX64') or IsDefined('CPUARM64');
+    WindowsTarget := IsDefined('MSWINDOWS') or IsDefined('WIN32') or IsDefined('WIN64');
+    ArmTarget := IsDefined('CPUARM') or IsDefined('CPUARM32') or IsDefined('CPUARM64');
+    if (Name = 'POINTER') or (Name = 'NATIVEINT') or (Name = 'NATIVEUINT') then
+    begin
+      if Bits32 = Bits64 then Fail('SIZEOF requires an unambiguous target bitness');
+      if Bits64 then Exit(8) else Exit(4);
+    end;
+    if (Name = 'LONGINT') or (Name = 'LONGWORD') then
+    begin
+      if WindowsTarget or (Bits32 and not Bits64) then Exit(4);
+      if Bits64 and not Bits32 and IsDefined('POSIX') then Exit(8);
+      Fail('SIZEOF(' + Identifier + ') requires a supported target platform');
+    end;
+    if Name = 'EXTENDED' then
+    begin
+      if ArmTarget then Exit(8);
+      if WindowsTarget and Bits64 and not Bits32 then Exit(8);
+      if WindowsTarget and Bits32 and not Bits64 then Exit(10);
+      if IsDefined('POSIX') and (IsDefined('CPUX64') or IsDefined('CPUX86')) then Exit(16);
+      Fail('SIZEOF(EXTENDED) requires a supported target platform');
+    end;
+    Fail('Unsupported SIZEOF type "' + Identifier + '"');
+    Result := 0;
+  end;
 
   function ParseFactor(Evaluate: Boolean): TExpressionValue;
   var
@@ -1977,6 +2027,25 @@ var
                   DeclaredValue := IsDeclared(Identifier);
                   Result := BooleanValue(DeclaredValue);
                 end;
+            end
+            else if Name = 'SIZEOF' then
+            begin
+              if TokenKind <> etOpen then Fail('Expected "(" after SIZEOF');
+              NextToken;
+              if TokenKind <> etIdentifier then Fail('Expected a type identifier');
+              Identifier := TokenText;
+              NextToken;
+              if TokenKind = etDot then
+              begin
+                NextToken;
+                if TokenKind <> etIdentifier then Fail('Expected a type identifier after "."');
+                Identifier := Identifier + '.' + TokenText;
+                NextToken;
+              end;
+              if TokenKind <> etClose then Fail('Expected ")" after type identifier');
+              NextToken;
+              Result.Kind := vkInteger;
+              if Evaluate then Result.IntegerValue := BuiltinSize(Identifier);
             end
             else if Name = 'TRUE' then
               Result := BooleanValue(True)
@@ -2983,14 +3052,36 @@ end;
 procedure TmwBasePasLex.IncludeFile;
 var
   IncludeName, IncludeDirective, Content, FileName: string;
-  NewBuffer: PBufferRec;
+  NewBuffer, Ancestor: PBufferRec;
+  Depth: Integer;
 begin
   IncludeDirective := Token;
   IncludeName := GetIncludeFileNameFromToken(IncludeDirective);
+  // Guards may legitimately re-enter a file before skipping its body. Bound the
+  // active stack instead of rejecting repeated names or keeping a global set.
+  // This also protects recovery mode, where conditional guards are disabled.
+  Depth := 0;
+  Ancestor := FBuffer;
+  while Assigned(Ancestor) do
+  begin
+    Inc(Depth);
+    if Depth > 64 then raise EIncludeError.Create('Include nesting limit (64) exceeded');
+    Ancestor := Ancestor.Next;
+  end;
   if Assigned(FOnSourceBoundary) then FOnSourceBoundary(Self, sbInclude);
 
   if FIncludeHandler.GetIncludeFileContent(FBuffer.FileName, IncludeName, Content, FileName) then
   begin
+    if not FUseDefines then
+    begin
+      Ancestor := FBuffer;
+      while Assigned(Ancestor) do
+      begin
+        if SameFileName(ExpandFileName(Ancestor.FileName), ExpandFileName(FileName)) then
+          raise EIncludeError.Create('Recursive include with conditional processing disabled');
+        Ancestor := Ancestor.Next;
+      end;
+    end;
     New(NewBuffer);
     Inc(FNextSourceId);
     NewBuffer.SourceId := FNextSourceId;

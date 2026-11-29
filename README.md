@@ -19,6 +19,11 @@ This maintained fork integrates current upstream syntax fixes and selected
 community contributions. See [upstream compatibility and attribution](UPSTREAM.md)
 for supported changes and API notes.
 
+Conditional `SizeOf` expressions use selected-target built-in type sizes.
+Unsupported layouts remain diagnostic, and include nesting is bounded even
+when conditional processing is disabled. See the conditional-compilation
+contract in [UPSTREAM.md](UPSTREAM.md#conditional-compilation).
+
 The parser can select a target Delphi compiler version independently of its host
 compiler, retain strong-type alias metadata, and stop after a unit's implementation
 uses clause for dependency discovery. Lexer creation, conditional evaluation and

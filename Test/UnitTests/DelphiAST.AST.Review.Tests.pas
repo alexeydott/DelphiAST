@@ -18,7 +18,7 @@ type
     FailReads: Boolean;
     function Read(var Buffer; Count: Longint): Longint; override;
     {$IFNDEF FPC}
-    {$IF SizeOf(NativeInt) <> SizeOf(Longint)}
+    {$IF (CompilerVersion >= 36.0) and (SizeOf(NativeInt) <> SizeOf(Longint))}
     function Read(var Buffer; Count: NativeInt): NativeInt; override;
     {$IFEND}
     {$ENDIF}
@@ -32,7 +32,7 @@ begin
 end;
 
 {$IFNDEF FPC}
-{$IF SizeOf(NativeInt) <> SizeOf(Longint)}
+{$IF (CompilerVersion >= 36.0) and (SizeOf(NativeInt) <> SizeOf(Longint))}
 function TFailingReadStream.Read(var Buffer; Count: NativeInt): NativeInt;
 begin
   if FailReads then
